@@ -37,9 +37,11 @@ def _unwrap(result: Any) -> Any:
 
 
 def _list_params(
-    page: int, page_size: int, type: Optional[str], status: Optional[str]
+    page: int, page_size: int, type: Optional[str], status: Optional[str], cursor: Optional[str] = None
 ) -> Dict[str, Any]:
     params: Dict[str, Any] = {"page": page, "pageSize": page_size}
+    if cursor is not None:
+        params["cursor"] = cursor
     if type is not None:
         params["type"] = type
     if status is not None:
@@ -58,6 +60,7 @@ class JobsResource:
         page_size: int = 25,
         type: Optional[str] = None,
         status: Optional[str] = None,
+        cursor: Optional[str] = None,
     ) -> PaginatedResponse[Job]:
         """List background jobs (lead imports, verification runs), newest first.
 
@@ -65,7 +68,7 @@ class JobsResource:
             type: Filter by job type, for example ``lead_import`` or ``email_verification``.
             status: Filter by ``pending``, ``running``, ``completed`` or ``failed``.
         """
-        return _fetch_page(self._http, "/jobs", _list_params(page, page_size, type, status), _make_job)
+        return _fetch_page(self._http, "/jobs", _list_params(page, page_size, type, status, cursor), _make_job)
 
     def get(self, job_id: str) -> Job:
         """Get one job by ID."""
@@ -84,10 +87,11 @@ class AsyncJobsResource:
         page_size: int = 25,
         type: Optional[str] = None,
         status: Optional[str] = None,
+        cursor: Optional[str] = None,
     ) -> AsyncPaginatedResponse[Job]:
         """List background jobs (lead imports, verification runs), newest first."""
         return await _async_fetch_page(
-            self._http, "/jobs", _list_params(page, page_size, type, status), _make_job
+            self._http, "/jobs", _list_params(page, page_size, type, status, cursor), _make_job
         )
 
     async def get(self, job_id: str) -> Job:

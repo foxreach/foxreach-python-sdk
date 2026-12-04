@@ -2,12 +2,71 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-04
+
+Covers all 274 operations of the public API v1 (0.6.0 covered 203).
+
+### Changed
+
+- `email_accounts.move(account_ids, target_workspace_id)` (sync and async) moves accounts between an agency workspace and its client workspaces. Needs the `admin` scope.
+- `leads.merge(primary_lead_id, secondary_lead_id)` (sync and async) merges one lead into another and deletes the secondary.
+- `client.lead_lists` (sync and async): `list`, `get`, `create`, `update`, `delete`, `add_leads`, `remove_leads` and `verification_stats`. Lead lists are lead tags, the same rows as `client.tags` with `type="lead"`.
+- `leads.bulk_assign(owner_user_id, lead_ids=... | filter=...)` (sync and async) assigns many leads to a workspace member, or clears the owner with `None`. `leads.list(owner_user_id=...)` filters by owner and `Lead.owner_user_id` is the assignee (not the creator).
+- Tracking domains: a workspace can have several (up to 20, one per parent domain). Each email uses the active one under its sender's domain, others the workspace default. New field `TrackingDomain.is_default` marks the default (the oldest-verified active domain). `tracking_domains.add` no longer fails because a domain already exists; it fails (409) on a second domain for the same parent domain or past 20.
+- `EmailAccount.warmup_start` on the result of `enable_warmup` and of `update(..., warmup_enabled=True)`: `action` (`unchanged`, `started`, `resumed`, `restarted`), `day` and `step_back`. None on every other call.
+- `email_accounts.enable_warmup(id, restart=False)` (sync and async): an account that warmed before now resumes its ramp where it stopped (half the progress after more than 30 days without warmup sends), and enabling an account that is already warming changes nothing. Pass `restart=True` to start over at day 0, which every call did before. `EmailAccountUpdate.restart` does the same with `warmup_enabled=True`. `warmup_detail(id)` includes `warmupResume` (`day`, `totalDays`, `stepBack`) or None.
+- Open rate is now opens over the emails that carried the open pixel. Step 1 without first-step tracking and plain-text emails carry none, so they no longer pull the rate down. `VariantStats.open_rate` is `None` (not `0.0`) for a variant that was never tracked, and `VariantStats.opened` counts opens on tracked emails only. New fields: `Campaign.total_open_tracked` and `Campaign.open_rate`, `CampaignAnalytics.tracked_sent` and `open_rate`, `OverviewStats.tracked_sent` and `open_rate`, `VariantStats.tracked_sent`.
+
+- `campaigns.send_test_email` fills the variables as `lead_id`, or as the campaign's first lead when it is omitted, and returns `filled_from_lead_id`. The lead is not emailed and its campaign status no longer changes (before, a `lead_id` marked that lead as sent, and leaving it out sent every variable blank).
+
+### Added
+
+- `lead_labels.test(body, subject=None, from_email=None)` (sync and async): the reply categorizer's built-in category for pasted text. Costs 1 AI credit once it answers.
+- `campaigns.list(tag_id=...)` and `email_accounts.list(tag_id=...)` (sync and async): only resources carrying one tag.
+- `client.tags` (sync and async): `list`, `get`, `create`, `update`, `delete`, `assign`, `unassign` and `mappings` for lead, campaign and email account tags by id. Warmup tags are unchanged.
+- `campaigns.export(campaign_id)` and `campaigns.import_campaign(document, name=None)` (sync and async): move a campaign's settings, steps and A/B variants between workspaces. No leads or accounts travel.
+- `campaigns.sending_status(campaign_id)` (sync and async): why a campaign is or is not sending right now, with a list of blocking reasons.
+- `verification.get(email)` (sync and async): the last stored verification result for an address, without spending a credit.
+- `events.summary()` and `events.summary_by_date()` (sync and async): event counts by type and delivery counts by status, at most 90 days.
+- `events.get(event_id)` (sync and async): one stored event from the workspace log.
+- `workspaces.create(name)` and `workspaces.delete(workspace_id, confirm=True)` (sync and async). Both need the admin scope; delete is refused while the workspace has a live paid subscription.
+- `agency.list_team()`, `invite_team_member()`, `update_team_member()`, `remove_team_member()` (sync and async). Writes need a key with the admin scope created by the agency owner.
+- `inbox.unread_count()` (sync and async): the unread reply count, same as `inbox.stats()['unread']`.
+- `analytics.campaigns(campaign_ids)` (sync and async): stats for up to 50 campaigns in one call.
+- `campaigns.list(lead_email=)` keeps campaigns that contain a lead with that email; `campaigns.count()` returns total, active and per-status counts (sync and async).
+- `campaigns.export_leads(campaign_id, status=, search=, tags=, tag_match=)` (sync and async): the campaign's leads as CSV text, up to 100,000 rows.
+- `billing.subscription()` (sync and async): the workspace's plan, subscription status, billing period, queued downgrade, trial and usage, as a `Subscription`. Read only, never holds a Stripe id. New `billing` resource on both clients.
+- `email_accounts.health_bulk(ids)` (sync and async): health for up to 100 accounts in one call, as a dict with `accounts` (each the health record plus its `id`) and `not_found`.
+- `email_accounts.bulk_enable_warmup(ids, restart=)`, `bulk_disable_warmup(ids)`, `bulk_pause_sending(ids, reason=)` and `bulk_resume_sending(ids)` (sync and async): up to 100 accounts per call, one at a time with the single-account rules. They return `BulkAccountsResult` (`results` of `BulkAccountResult(id, ok, error)`, `succeeded`, `failed`); some ids can fail while the rest change.
+- `workspace.member(member_id)` (sync and async): one workspace member by the id `members()` returns.
+- `lead_labels.get(label_id)` (sync and async): one lead label by id.
+- `block_list.get(entry_id)`, `block_list.update_note(entry_id, note)` (`None` clears it) and `block_list.clear(confirm=True)` (sync and async): `clear` removes every entry, returns the count, and has no undo.
+- `webhooks.get(webhook_id)` (sync and async): one webhook by id, never with its secret.
+- Copy approval (sync and async): `campaigns.get_approval(campaign_id)`, `request_approval(campaign_id)` and `decide_approval(campaign_id, decision, note=None)` return the state dict (`required`, `status`, `up_to_date`, `decided_by`, `decided_at`, `note`); `agency.set_client_copy_approval(client_id, required)` turns the requirement on or off for a client workspace. Where it is on, `campaigns.start` and `resume` fail with 409 `copy_approval_required` until the current copy is approved.
+- `agency.list_inbox(page=1, page_size=25, workspace_id=None, category=None, unread=None)` (sync and async): replies across every client workspace of an Agency account, newest first, as a paginated response of dicts with `workspace_name`. Warmup and unrelated mail are left out and nothing is marked read. Requires read scope on an Agency key.
+- `agency.list_team_invites()` and `agency.cancel_team_invite(email)` (sync and async). `agency.invite_team_member` now gives an existing FoxReach account the client workspaces at once (`status: "added"`) and emails an invite to anyone else (`status: "invited"`) instead of refusing an unknown email; `list_team()` adds `workspaceRole`. Team writes need a key with the admin scope created by the agency owner.
+- `leads.bulk_import(..., tag_existing=, fill_blank_fields=)` (sync and async): `tag_existing=True` adds each item's tags to the lead that already exists and is active (the tags it has stay), `fill_blank_fields=True` copies the item's values into that lead's empty fields without overwriting anything. `BulkImportResult` gains `tagged_existing`, `filled_existing` and `left_existing`. Both default to off, as before.
+- `leads.list(..., tag_match=)` and `leads.export(..., tag_match=)` (sync and async): `any` returns leads with at least one of the `tags`, `all` leads with every one. `list` defaults to `any` and `export` to `all`, as before. The bulk `filter` dict also takes `tagMatch`.
+- `leads.list(..., label_match=)`: `label_id` can be several ids comma separated, `any` (default) or `all` of them. `leads.export` takes `status`, `provider`, `interest_status`, `label_id` and `label_match`, like the list. `campaigns.list_leads(tags=, tag_match=)`.
+- `email_accounts.campaigns(id)` (sync and async): the campaigns an account is assigned to (`id`, `name`, `status`). `email_accounts.warmup_detail(id)` now includes `last7_days`: per-day warmup `sent`, `spam`, `received` and `rescued` for the past seven days, plus `totals` (`sent`, `sent_spam`, `received`, `rescued`) and the `timezone` used.
+- `lead_fields` (sync and async): `list()`, `create(key, type=, options=)`, `update(key, new_key=, type=, options=, position=)` and `delete(key)` for workspace lead custom fields (types text, number, date, url, select). A rename or delete applies to every lead; `delete` returns how many leads changed. New `LeadField` type.
+- `Me.plan` carries `trial` (`kind`, `plan`, `interval`, `state`, `endsAt`, or `None`) while an admin-offered plan trial is running; `plan["name"]` is then the trial plan. No code change: `Me.plan` is the raw dict.
+- `email_accounts.recheck(id)` (sync and async): check an account with a connection error again now.
+- `campaigns.move_leads(campaign_id, to_campaign_id, lead_ids)` (sync and async): move up to 5,000 leads from a campaign that is not active into another campaign. Returns `moved`, `already_in_target`, `blocked`, `not_in_source`.
+- `email_accounts.microsoft_oauth_start(login_hint=None)` (sync and async): get the Microsoft sign-in URL for connecting a Microsoft 365 or Outlook.com mailbox.
+- `email_accounts.pause_sending(id, reason=None)` and `resume_sending(id)` (sync and async): stop or restart campaign email from one account. `EmailAccount` gains `sending_paused_at` and `sending_paused_reason`.
+- `agency.set_client_send_cap(client_id, monthly_send_cap)` (sync and async): cap the campaign emails a client workspace may send per month, `None` removes the cap. Needs a key created by the agency owner.
+- `notifications` (sync and async): `list`, `category_counts`, `unread_count`, `mark_read` and `mark_all_read` for the in-app notification feed.
+- `managed_inboxes.list_prewarmed_domains()` and `quote_prewarmed(data)` (sync and async): pre-warmed domains for sale and a price quote. Read only; buying stays in the app.
+
 ## [0.6.0] - 2026-11-04
 
 Covers all 203 operations of the public API v1 (0.5.0 covered 90).
 
 ### Added
 
+- Cursor pagination on `leads.list`, `inbox.list_threads`, `campaigns.list_leads` and `jobs.list` (sync and async): pass `cursor=""` to start, and `has_next_page()`, `next_page()` and `auto_paging_iter()` follow `meta.next_cursor`. `PaginationMeta` gains `next_cursor` and `cursor_mode`. Page mode is unchanged.
+- API key scopes accept resource scopes such as `leads:read` and `campaigns:write` (`api_keys.create(scopes=...)`).
 - `leads.bulk_delete`, `bulk_delete_impact`, `bulk_tag`, `bulk_untag`, `bulk_verify`, `export`, `download_export` and `variables` (sync and async): bulk lead actions by `lead_ids` or `filter` (each returns a `Job`), a CSV export job with a download, and the merge-tag list. `bulk_delete` is irreversible for campaign membership; `bulk_verify` spends verification credits.
 - `workspace` resource (`get`, `update`, `members`, `invite`, `update_member_role`, `remove_member`, `invites`, `revoke_invite`, `resend_invite`, `defaults`, `update_defaults`) and `api_keys` resource (`list`, `create`, `revoke`), sync and async. Team changes and API key management need a key with the new opt-in `admin` scope.
 - `webhooks.test(id)`, `webhooks.deliveries(id, status=...)` and the `events` resource (`events.list(type, start_date, end_date)`), sync and async: `POST /webhooks/{id}/test`, `GET /webhooks/{id}/deliveries`, `GET /events`.

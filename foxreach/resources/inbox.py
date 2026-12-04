@@ -143,6 +143,7 @@ class InboxResource:
         account_id: Optional[str] = None,
         campaign_id: Optional[str] = None,
         search: Optional[str] = None,
+        cursor: Optional[str] = None,
     ) -> PaginatedResponse[Thread]:
         params: Dict[str, Any] = {
             "page": page,
@@ -153,6 +154,7 @@ class InboxResource:
             "accountId": account_id,
             "campaignId": campaign_id,
             "search": search,
+            "cursor": cursor,
         }
         return _fetch_page(self._http, "/inbox/threads", params, _make_thread)
 
@@ -185,6 +187,11 @@ class InboxResource:
     def stats(self) -> dict:
         result = self._http.request("GET", "/inbox/stats")
         return _unwrap(result) if isinstance(result, dict) else {}
+
+    def unread_count(self) -> int:
+        """Unread replies, the same number as ``stats()["unread"]`` (warmup and unrelated excluded). Cheap to poll."""
+        result = self._http.request("GET", "/inbox/unread-count")
+        return int((_unwrap(result) or {}).get("unread", 0)) if isinstance(result, dict) else 0
 
     def categorize_stats(
         self,
@@ -283,6 +290,7 @@ class AsyncInboxResource:
         account_id: Optional[str] = None,
         campaign_id: Optional[str] = None,
         search: Optional[str] = None,
+        cursor: Optional[str] = None,
     ) -> AsyncPaginatedResponse[Thread]:
         params: Dict[str, Any] = {
             "page": page,
@@ -293,6 +301,7 @@ class AsyncInboxResource:
             "accountId": account_id,
             "campaignId": campaign_id,
             "search": search,
+            "cursor": cursor,
         }
         return await _async_fetch_page(self._http, "/inbox/threads", params, _make_thread)
 
@@ -325,6 +334,11 @@ class AsyncInboxResource:
     async def stats(self) -> dict:
         result = await self._http.request("GET", "/inbox/stats")
         return _unwrap(result) if isinstance(result, dict) else {}
+
+    async def unread_count(self) -> int:
+        """Async variant of ``InboxResource.unread_count``."""
+        result = await self._http.request("GET", "/inbox/unread-count")
+        return int((_unwrap(result) or {}).get("unread", 0)) if isinstance(result, dict) else 0
 
     async def categorize_stats(
         self,

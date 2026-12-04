@@ -267,14 +267,14 @@ def test_pyproject_version_matches_dunder_version():
     with open(path) as fh:
         match = re.search(r'^version\s*=\s*"([^"]+)"', fh.read(), re.MULTILINE)
     assert match is not None
-    assert match.group(1) == __version__ == "0.6.0"
+    assert match.group(1) == __version__ == "0.7.0"
 
 
 @respx.mock
 def test_user_agent_carries_version():
     route = respx.get(f"{BASE}/leads").mock(return_value=httpx.Response(200, json=PAGE))
     _client().leads.list()
-    assert route.calls.last.request.headers["User-Agent"] == "foxreach-python/0.6.0"
+    assert route.calls.last.request.headers["User-Agent"] == "foxreach-python/0.7.0"
 
 
 @respx.mock

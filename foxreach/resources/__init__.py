@@ -1,5 +1,6 @@
 from .leads import LeadsResource, AsyncLeadsResource
 from .lead_labels import LeadLabelsResource, AsyncLeadLabelsResource
+from .lead_fields import LeadFieldsResource, AsyncLeadFieldsResource
 from .campaigns import CampaignsResource, AsyncCampaignsResource
 from .templates import TemplatesResource, AsyncTemplatesResource
 from .email_accounts import EmailAccountsResource, AsyncEmailAccountsResource
@@ -14,6 +15,8 @@ __all__ = [
     "AsyncLeadsResource",
     "LeadLabelsResource",
     "AsyncLeadLabelsResource",
+    "LeadFieldsResource",
+    "AsyncLeadFieldsResource",
     "CampaignsResource",
     "AsyncCampaignsResource",
     "TemplatesResource",

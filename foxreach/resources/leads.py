@@ -36,6 +36,9 @@ class BulkImportResult:
     duplicate_emails: List[str] = field(default_factory=list)
     blocked_emails: List[str] = field(default_factory=list)
     error_details: List[Dict[str, Any]] = field(default_factory=list)
+    tagged_existing: int = 0
+    filled_existing: int = 0
+    left_existing: int = 0
 
 
 def _make_bulk_import_result(data: dict) -> BulkImportResult:
@@ -48,6 +51,9 @@ def _make_bulk_import_result(data: dict) -> BulkImportResult:
         blocked_emails=data.get("blocked_emails") or data.get("blockedEmails", []),
         duplicate_emails=data.get("duplicate_emails") or data.get("duplicateEmails", []),
         error_details=data.get("error_details") or data.get("errorDetails", []),
+        tagged_existing=data.get("taggedExisting", 0),
+        filled_existing=data.get("filledExisting", 0),
+        left_existing=data.get("leftExisting", 0),
     )
 
 
@@ -96,6 +102,7 @@ def _make_lead(data: dict) -> Lead:
         tags=data.get("tags", []),
         status=data.get("status", "active"),
         source=data.get("source"),
+        owner_user_id=data.get("owner_user_id"),
         interest_status=data.get("interest_status"),
         interest_status_source=data.get("interest_status_source"),
         interest_status_updated_at=data.get("interest_status_updated_at"),
@@ -117,25 +124,36 @@ class LeadsResource:
         search: Optional[str] = None,
         status: Optional[str] = None,
         tags: Optional[str] = None,
+        tag_match: Optional[str] = None,
         email: Optional[str] = None,
         provider: Optional[str] = None,
         interest_status: Optional[str] = None,
         label_id: Optional[str] = None,
+        label_match: Optional[str] = None,
+        owner_user_id: Optional[str] = None,
+        cursor: Optional[str] = None,
     ) -> PaginatedResponse[Lead]:
         """List leads. ``email`` is an exact, case-insensitive match (``%`` and
         ``_`` are literal), unlike ``search`` which matches substrings.
         ``provider`` filters by the recipient's mail provider: google, microsoft,
-        zoho, yahoo, godaddy, other, gateway or unresolved."""
+        zoho, yahoo, godaddy, other, gateway or unresolved. ``tags`` is comma
+        separated; ``tag_match`` is ``any`` (default, at least one tag) or
+        ``all`` (every tag). ``owner_user_id`` keeps only leads assigned to that
+        workspace member (the owner, not the creator)."""
         params: Dict[str, Any] = {
             "page": page,
             "pageSize": page_size,
             "search": search,
             "status": status,
             "tags": tags,
+            "tagMatch": tag_match,
             "email": email,
             "provider": provider,
             "interestStatus": interest_status,
             "labelId": label_id,
+            "labelMatch": label_match,
+            "ownerUserId": owner_user_id,
+            "cursor": cursor,
         }
         return _fetch_page(self._http, "/leads", params, _make_lead)
 
@@ -155,6 +173,8 @@ class LeadsResource:
         leads: List[LeadCreate],
         *,
         restore_soft_deleted: bool = True,
+        tag_existing: bool = False,
+        fill_blank_fields: bool = False,
     ) -> BulkImportResult:
         """Import many leads in one call.
 
@@ -162,6 +182,12 @@ class LeadsResource:
         duplicates / errors instead of raising on per-row conflicts.
         Soft-deleted leads with matching emails are restored automatically
         (toggle with ``restore_soft_deleted=False``).
+
+        A lead that is already active is counted in ``duplicates`` and left
+        alone. ``tag_existing=True`` adds each item's tags to it (the tags it
+        has stay); ``fill_blank_fields=True`` fills its empty fields from the
+        item, never overwriting a value. The result counts ``tagged_existing``,
+        ``filled_existing`` and ``left_existing``.
 
         Limit: 1000 leads per request.
         """
@@ -172,6 +198,10 @@ class LeadsResource:
             ],
             "restore_soft_deleted": restore_soft_deleted,
         }
+        if tag_existing:
+            body["tagExisting"] = True
+        if fill_blank_fields:
+            body["fillBlankFields"] = True
         result = self._http.request("POST", "/leads/import", json_body=body)
         d = result.get("data", result) if isinstance(result, dict) else result
         return _make_bulk_import_result(d)
@@ -217,7 +247,7 @@ class LeadsResource:
     ) -> Dict[str, Any]:
         """Which running campaigns would lose leads if these leads were deleted.
         Read only. Select with ``lead_ids`` or ``filter`` (keys: search, status,
-        tags, provider, interestStatus, labelId), not both."""
+        tags, tagMatch, provider, interestStatus, labelId), not both."""
         result = self._http.request("POST", "/leads/bulk/delete/impact", json_body=_selection(lead_ids, filter))
         data = _unwrap(result) if isinstance(result, dict) else {}
         return data if isinstance(data, dict) else {}
@@ -245,6 +275,26 @@ class LeadsResource:
         body = {**_selection(lead_ids, filter), "tags": tags}
         return _job(self._http.request("POST", "/leads/bulk/untag", json_body=body))
 
+    def bulk_assign(
+        self, owner_user_id: Optional[str], *, lead_ids: Optional[List[str]] = None, filter: Optional[Dict[str, Any]] = None,
+    ) -> Job:
+        """Assign many leads to a workspace member (the owner, not the user who
+        created the lead). Pass ``None`` to unassign. The owner must belong to
+        the workspace. Up to 1,000 leads finish in the call; more return a
+        pending job to poll with ``client.jobs.get``."""
+        body = {**_selection(lead_ids, filter), "ownerUserId": owner_user_id}
+        return _job(self._http.request("POST", "/leads/bulk/assign", json_body=body))
+
+    def merge(self, primary_lead_id: str, secondary_lead_id: str) -> Dict[str, Any]:
+        """Merge ``secondary_lead_id`` into ``primary_lead_id`` and delete the secondary. Campaign
+        memberships (the further progressed row wins in a shared campaign), email history, replies,
+        tags and labels move to the primary; blank fields are filled from the secondary. 409 while a
+        send to either lead is in progress. Returns the moved and dropped counts."""
+        body = {"primaryLeadId": primary_lead_id, "secondaryLeadId": secondary_lead_id}
+        result = self._http.request("POST", "/leads/merge", json_body=body)
+        data = _unwrap(result) if isinstance(result, dict) else {}
+        return data if isinstance(data, dict) else {}
+
     def bulk_verify(
         self, *, lead_ids: Optional[List[str]] = None, filter: Optional[Dict[str, Any]] = None,
     ) -> Job:
@@ -252,10 +302,17 @@ class LeadsResource:
         verification credits (one per good or bad verdict). Returns the job."""
         return _job(self._http.request("POST", "/leads/bulk/verify", json_body=_selection(lead_ids, filter)))
 
-    def export(self, *, search: Optional[str] = None, tags: Optional[str] = None) -> Job:
+    def export(
+        self, *, search: Optional[str] = None, tags: Optional[str] = None, tag_match: Optional[str] = None,
+        status: Optional[str] = None, provider: Optional[str] = None, interest_status: Optional[str] = None,
+        label_id: Optional[str] = None, label_match: Optional[str] = None,
+    ) -> Job:
         """Start a CSV export (up to 100,000 leads). When the job completes, read
         the file with ``download_export(job.id)`` within one hour."""
-        body = {k: v for k, v in {"search": search, "tags": tags}.items() if v is not None}
+        body = {k: v for k, v in {
+            "search": search, "tags": tags, "tagMatch": tag_match, "status": status, "provider": provider,
+            "interestStatus": interest_status, "labelId": label_id, "labelMatch": label_match,
+        }.items() if v is not None}
         return _job(self._http.request("POST", "/leads/export", json_body=body))
 
     def download_export(self, job_id: str) -> str:
@@ -281,10 +338,14 @@ class AsyncLeadsResource:
         search: Optional[str] = None,
         status: Optional[str] = None,
         tags: Optional[str] = None,
+        tag_match: Optional[str] = None,
         email: Optional[str] = None,
         provider: Optional[str] = None,
         interest_status: Optional[str] = None,
         label_id: Optional[str] = None,
+        label_match: Optional[str] = None,
+        owner_user_id: Optional[str] = None,
+        cursor: Optional[str] = None,
     ) -> AsyncPaginatedResponse[Lead]:
         """Async variant of `LeadsResource.list`. ``email`` is an exact,
         case-insensitive match. ``provider`` filters by mail provider."""
@@ -294,10 +355,14 @@ class AsyncLeadsResource:
             "search": search,
             "status": status,
             "tags": tags,
+            "tagMatch": tag_match,
             "email": email,
             "provider": provider,
             "interestStatus": interest_status,
             "labelId": label_id,
+            "labelMatch": label_match,
+            "ownerUserId": owner_user_id,
+            "cursor": cursor,
         }
         return await _async_fetch_page(self._http, "/leads", params, _make_lead)
 
@@ -317,6 +382,8 @@ class AsyncLeadsResource:
         leads: List[LeadCreate],
         *,
         restore_soft_deleted: bool = True,
+        tag_existing: bool = False,
+        fill_blank_fields: bool = False,
     ) -> BulkImportResult:
         """Async variant of `LeadsResource.bulk_import`. See that method for details."""
         body = {
@@ -326,6 +393,10 @@ class AsyncLeadsResource:
             ],
             "restore_soft_deleted": restore_soft_deleted,
         }
+        if tag_existing:
+            body["tagExisting"] = True
+        if fill_blank_fields:
+            body["fillBlankFields"] = True
         result = await self._http.request("POST", "/leads/import", json_body=body)
         d = result.get("data", result) if isinstance(result, dict) else result
         return _make_bulk_import_result(d)
@@ -370,7 +441,7 @@ class AsyncLeadsResource:
     ) -> Dict[str, Any]:
         """Async variant of ``LeadsResource.bulk_delete_impact``. Which running campaigns would lose leads if these leads were deleted.
         Read only. Select with ``lead_ids`` or ``filter`` (keys: search, status,
-        tags, provider, interestStatus, labelId), not both."""
+        tags, tagMatch, provider, interestStatus, labelId), not both."""
         result = await self._http.request("POST", "/leads/bulk/delete/impact", json_body=_selection(lead_ids, filter))
         data = _unwrap(result) if isinstance(result, dict) else {}
         return data if isinstance(data, dict) else {}
@@ -398,6 +469,26 @@ class AsyncLeadsResource:
         body = {**_selection(lead_ids, filter), "tags": tags}
         return _job(await self._http.request("POST", "/leads/bulk/untag", json_body=body))
 
+    async def bulk_assign(
+        self, owner_user_id: Optional[str], *, lead_ids: Optional[List[str]] = None, filter: Optional[Dict[str, Any]] = None,
+    ) -> Job:
+        """Assign many leads to a workspace member (the owner, not the user who
+        created the lead). Pass ``None`` to unassign. The owner must belong to
+        the workspace. Up to 1,000 leads finish in the call; more return a
+        pending job to poll with ``client.jobs.get``."""
+        body = {**_selection(lead_ids, filter), "ownerUserId": owner_user_id}
+        return _job(await self._http.request("POST", "/leads/bulk/assign", json_body=body))
+
+    async def merge(self, primary_lead_id: str, secondary_lead_id: str) -> Dict[str, Any]:
+        """Merge ``secondary_lead_id`` into ``primary_lead_id`` and delete the secondary. Campaign
+        memberships (the further progressed row wins in a shared campaign), email history, replies,
+        tags and labels move to the primary; blank fields are filled from the secondary. 409 while a
+        send to either lead is in progress. Returns the moved and dropped counts."""
+        body = {"primaryLeadId": primary_lead_id, "secondaryLeadId": secondary_lead_id}
+        result = await self._http.request("POST", "/leads/merge", json_body=body)
+        data = _unwrap(result) if isinstance(result, dict) else {}
+        return data if isinstance(data, dict) else {}
+
     async def bulk_verify(
         self, *, lead_ids: Optional[List[str]] = None, filter: Optional[Dict[str, Any]] = None,
     ) -> Job:
@@ -405,10 +496,17 @@ class AsyncLeadsResource:
         verification credits (one per good or bad verdict). Returns the job."""
         return _job(await self._http.request("POST", "/leads/bulk/verify", json_body=_selection(lead_ids, filter)))
 
-    async def export(self, *, search: Optional[str] = None, tags: Optional[str] = None) -> Job:
+    async def export(
+        self, *, search: Optional[str] = None, tags: Optional[str] = None, tag_match: Optional[str] = None,
+        status: Optional[str] = None, provider: Optional[str] = None, interest_status: Optional[str] = None,
+        label_id: Optional[str] = None, label_match: Optional[str] = None,
+    ) -> Job:
         """Start a CSV export (up to 100,000 leads). When the job completes, read
         the file with ``download_export(job.id)`` within one hour."""
-        body = {k: v for k, v in {"search": search, "tags": tags}.items() if v is not None}
+        body = {k: v for k, v in {
+            "search": search, "tags": tags, "tagMatch": tag_match, "status": status, "provider": provider,
+            "interestStatus": interest_status, "labelId": label_id, "labelMatch": label_match,
+        }.items() if v is not None}
         return _job(await self._http.request("POST", "/leads/export", json_body=body))
 
     async def download_export(self, job_id: str) -> str:

@@ -24,6 +24,7 @@ class Lead:
     tags: List[str] = field(default_factory=list)
     status: str = "active"
     source: Optional[str] = None
+    owner_user_id: Optional[str] = None
     interest_status: Optional[str] = None
     interest_status_source: Optional[str] = None
     interest_status_updated_at: Optional[str] = None
@@ -39,6 +40,18 @@ class LeadLabel:
     color: str = "neutral"
     meaning: str = "neutral"
     created_at: Optional[str] = None
+
+
+@dataclass
+class LeadField:
+    """A workspace lead custom field (a typed key of Lead.custom_fields)."""
+    key: str
+    type: str = "text"
+    options: List[str] = field(default_factory=list)
+    id: Optional[str] = None
+    position: Optional[int] = None
+    defined: bool = False
+    lead_count: int = 0
 
 
 @dataclass
@@ -95,13 +108,21 @@ class Campaign:
     sending_end_hour: int = 17
     daily_limit: int = 50
     esp_matching: bool = False
+    track_opens: bool = False
+    track_opens_first_step: bool = False
+    track_clicks: bool = False
     sent_today: int = 0
     total_leads: int = 0
     total_sent: int = 0
     total_delivered: int = 0
     total_bounced: int = 0
     total_replied: int = 0
+    # Opens on emails sent with the open pixel.
     total_opened: int = 0
+    # Emails sent with the open pixel; open_rate is total_opened over them,
+    # None when no email carried the pixel.
+    total_open_tracked: int = 0
+    open_rate: Optional[float] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
     started_at: Optional[str] = None
@@ -117,6 +138,9 @@ class CampaignCreate:
     sending_end_hour: Optional[int] = None
     daily_limit: Optional[int] = None
     esp_matching: Optional[bool] = None
+    track_opens: Optional[bool] = None
+    track_opens_first_step: Optional[bool] = None
+    track_clicks: Optional[bool] = None
 
 
 @dataclass
@@ -128,6 +152,9 @@ class CampaignUpdate:
     sending_end_hour: Optional[int] = None
     daily_limit: Optional[int] = None
     esp_matching: Optional[bool] = None
+    track_opens: Optional[bool] = None
+    track_opens_first_step: Optional[bool] = None
+    track_clicks: Optional[bool] = None
 
 
 # ---------------------------------------------------------------------------
@@ -221,10 +248,13 @@ class VariantStats:
     variant_id: str
     label: str
     sent: int = 0
+    # Sends of this variant that carried the open pixel; open_rate divides by
+    # it and is None when the variant was never tracked.
+    tracked_sent: int = 0
     opened: int = 0
     replied: int = 0
     bounced: int = 0
-    open_rate: float = 0.0
+    open_rate: Optional[float] = None
     reply_rate: float = 0.0
 
 
@@ -285,6 +315,19 @@ class EmailAccount:
     connection_status: Optional[str] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
+    # Campaign sending paused (email_accounts.pause_sending); None = sending.
+    sending_paused_at: Optional[str] = None
+    sending_paused_reason: Optional[str] = None
+    # Only on the result of a warmup turn-on (enable_warmup, update with
+    # warmup_enabled=True): {"action": "unchanged"|"started"|"resumed"|
+    # "restarted", "day": int, "step_back": bool}. None otherwise.
+    warmup_start: Optional[Dict[str, Any]] = None
+    # The provider's raw error text from the last failed check, or None.
+    last_error: Optional[str] = None
+    # What is wrong, in plain words; None when healthy. Keys: kind, severity
+    # ("error"|"warning"), stopped, fixer ("you"|"admin"|"provider"|"nobody"),
+    # title, message, action, action_label, technical (the raw text).
+    issue: Optional[Dict[str, Any]] = None
 
 
 # ---------------------------------------------------------------------------
@@ -341,6 +384,10 @@ class OverviewStats:
     total_sent: int = 0
     total_replies: int = 0
     reply_rate: float = 0.0
+    # Emails sent with the open pixel across the workspace's campaigns; open_rate
+    # is opens over them, None when no email carried the pixel.
+    tracked_sent: int = 0
+    open_rate: Optional[float] = None
     # Average Health Score over accounts that have one; None when none are measured yet.
     account_health_avg: Optional[float] = None
 
@@ -362,6 +409,10 @@ class CampaignAnalytics:
     bounced: int = 0
     replied: int = 0
     opened: int = 0
+    # Emails sent with the open pixel; open_rate is opened over them, None
+    # when no email carried the pixel.
+    tracked_sent: int = 0
+    open_rate: Optional[float] = None
     reply_rate: float = 0.0
     bounce_rate: float = 0.0
     daily_stats: List[DailyStat] = field(default_factory=list)
@@ -425,6 +476,10 @@ class PaginationMeta:
     page_size: int = 50
     total: int = 0
     total_pages: int = 0
+    # Cursor mode (pass cursor="" to a list that supports it): the next page's
+    # cursor, None on the last page. total/total_pages are not computed then.
+    next_cursor: Optional[str] = None
+    cursor_mode: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -454,6 +509,8 @@ class EmailAccountUpdate:
     daily_limit: Optional[int] = None
     timezone: Optional[str] = None
     warmup_enabled: Optional[bool] = None
+    # With warmup_enabled=True: start the ramp over at day 0 instead of resuming it.
+    restart: Optional[bool] = None
     warmup_daily_limit: Optional[int] = None
     warmup_ramp_up_days: Optional[int] = None
     is_active: Optional[bool] = None
@@ -537,6 +594,9 @@ class TrackingDomain:
     created_by: Optional[str] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
+    # The workspace default: used by senders whose domain has no tracking
+    # domain of its own (the oldest-verified active one).
+    is_default: bool = False
 
 
 @dataclass
@@ -567,6 +627,37 @@ class BlockListBulkResult:
     invalid_details: List[Dict[str, Any]] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class Subscription:
+    """The workspace's plan and usage (``billing.subscription()``). Never holds a Stripe id."""
+    plan: str = "free"
+    status: str = "active"
+    billing_interval: Optional[str] = None
+    current_period_end: Optional[str] = None
+    cancel_at_period_end: bool = False
+    pending_plan: Optional[str] = None
+    pending_plan_effective_at: Optional[str] = None
+    grace_ends_at: Optional[str] = None
+    lifetime_grant: bool = False
+    has_billing_account: bool = False
+    trial: Optional[Dict[str, Any]] = None
+    usage: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class BulkAccountResult:
+    id: str
+    ok: bool
+    error: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class BulkAccountsResult:
+    results: List[BulkAccountResult] = field(default_factory=list)
+    succeeded: int = 0
+    failed: int = 0
+
+
 # ---------------------------------------------------------------------------
 # Managed Inboxes
 # ---------------------------------------------------------------------------
@@ -578,6 +669,7 @@ class ManagedInboxConfig:
     max_domains_per_order: int = 0
     registration_years: int = 1
     default_daily_limit: int = 0
+    co_promo: Optional[Dict[str, Any]] = None
 
 
 @dataclass(frozen=True)

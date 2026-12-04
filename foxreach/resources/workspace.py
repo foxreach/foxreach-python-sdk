@@ -37,6 +37,10 @@ class WorkspaceResource:
     def members(self, *, page: int = 1, page_size: int = 50) -> PaginatedResponse[dict]:
         return _fetch_page(self._http, "/workspace/members", {"page": page, "pageSize": page_size}, lambda d: d)
 
+    def member(self, member_id: str) -> dict:
+        """One member by the ``id`` that ``members()`` returns."""
+        return _unwrap(self._http.request("GET", f"/workspace/members/{member_id}")) or {}
+
     def invite(self, email: str, *, role: str = "member") -> dict:
         """Invite by email. Sends a real email. Needs an API key with the ``admin`` scope."""
         return _unwrap(self._http.request(
@@ -44,7 +48,7 @@ class WorkspaceResource:
         )) or {}
 
     def update_member_role(self, member_id: str, role: str) -> dict:
-        """``admin`` or ``member`` only. Needs the ``admin`` scope and a key created by the owner."""
+        """``admin``, ``member`` or ``viewer`` (read-only). Needs the ``admin`` scope and a key created by the owner."""
         return _unwrap(self._http.request(
             "PATCH", f"/workspace/members/{member_id}", json_body={"role": role}
         )) or {}
@@ -102,6 +106,10 @@ class AsyncWorkspaceResource:
     async def members(self, *, page: int = 1, page_size: int = 50) -> AsyncPaginatedResponse[dict]:
         return await _async_fetch_page(self._http, "/workspace/members", {"page": page, "pageSize": page_size}, lambda d: d)
 
+    async def member(self, member_id: str) -> dict:
+        """One member by the ``id`` that ``members()`` returns."""
+        return _unwrap(await self._http.request("GET", f"/workspace/members/{member_id}")) or {}
+
     async def invite(self, email: str, *, role: str = "member") -> dict:
         """Invite by email. Sends a real email. Needs an API key with the ``admin`` scope."""
         return _unwrap(await self._http.request(
@@ -109,7 +117,7 @@ class AsyncWorkspaceResource:
         )) or {}
 
     async def update_member_role(self, member_id: str, role: str) -> dict:
-        """``admin`` or ``member`` only. Needs the ``admin`` scope and a key created by the owner."""
+        """``admin``, ``member`` or ``viewer`` (read-only). Needs the ``admin`` scope and a key created by the owner."""
         return _unwrap(await self._http.request(
             "PATCH", f"/workspace/members/{member_id}", json_body={"role": role}
         )) or {}

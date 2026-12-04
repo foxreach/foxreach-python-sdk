@@ -65,7 +65,7 @@ class TemplatesResource:
         self._http.request("DELETE", f"/templates/{template_id}")
 
     def publish(self, template_id: Any, share_description: Any, share_category: Any) -> Any:
-        """Publish a template: readable by anyone with its share link at once, listed in the gallery after approval. Requires write scope."""
+        """Publish a template to the gallery: its share link and listing work after FoxReach approves it. Requires write scope."""
         body = {k: v for k, v in {"share_description": share_description, "share_category": share_category}.items() if v is not None}
         result = self._http.request("POST", f"/templates/{template_id}/publish", json_body=body)
         return _pa3_data(result)
@@ -112,7 +112,7 @@ class AsyncTemplatesResource:
         await self._http.request("DELETE", f"/templates/{template_id}")
 
     async def publish(self, template_id: Any, share_description: Any, share_category: Any) -> Any:
-        """Publish a template: readable by anyone with its share link at once, listed in the gallery after approval. Requires write scope."""
+        """Publish a template to the gallery: its share link and listing work after FoxReach approves it. Requires write scope."""
         body = {k: v for k, v in {"share_description": share_description, "share_category": share_category}.items() if v is not None}
         result = await self._http.request("POST", f"/templates/{template_id}/publish", json_body=body)
         return _pa3_data(result)

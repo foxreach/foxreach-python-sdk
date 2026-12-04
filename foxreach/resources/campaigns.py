@@ -29,6 +29,9 @@ def _make_campaign(data: dict) -> Campaign:
         sending_end_hour=data.get("sending_end_hour", 17),
         daily_limit=data.get("daily_limit", 50),
         esp_matching=data.get("esp_matching", False),
+        track_opens=data.get("track_opens", False),
+        track_opens_first_step=data.get("track_opens_first_step", False),
+        track_clicks=data.get("track_clicks", False),
         sent_today=data.get("sent_today", 0),
         total_leads=data.get("total_leads", 0),
         total_sent=data.get("total_sent", 0),
@@ -36,6 +39,8 @@ def _make_campaign(data: dict) -> Campaign:
         total_bounced=data.get("total_bounced", 0),
         total_replied=data.get("total_replied", 0),
         total_opened=data.get("total_opened", 0),
+        total_open_tracked=data.get("total_open_tracked", 0) or 0,
+        open_rate=data.get("open_rate"),
         created_at=data.get("created_at"),
         updated_at=data.get("updated_at"),
         started_at=data.get("started_at"),
@@ -79,10 +84,12 @@ def _make_variant_stats(data: dict) -> VariantStats:
         variant_id=data.get("variant_id", data.get("variantId", "")),
         label=data.get("label", ""),
         sent=data.get("sent", 0),
+        tracked_sent=data.get("tracked_sent", data.get("trackedSent", 0)) or 0,
         opened=data.get("opened", 0),
         replied=data.get("replied", 0),
         bounced=data.get("bounced", 0),
-        open_rate=data.get("open_rate", data.get("openRate", 0.0)),
+        # None when the variant was never tracked (no send carried the pixel).
+        open_rate=data.get("open_rate", data.get("openRate")),
         reply_rate=data.get("reply_rate", data.get("replyRate", 0.0)),
     )
 
@@ -234,13 +241,20 @@ class CampaignsResource:
         page: int = 1,
         page_size: int = 50,
         status: Optional[str] = None,
+        lead_email: Optional[str] = None,
+        tag_id: Optional[str] = None,
     ) -> PaginatedResponse[Campaign]:
         params: Dict[str, Any] = {
             "page": page,
             "pageSize": page_size,
             "status": status,
+            "leadEmail": lead_email,
+            "tagId": tag_id,
         }
         return _fetch_page(self._http, "/campaigns", params, _make_campaign)
+
+    def count(self) -> Dict[str, Any]:
+        return _unwrap(self._http.request("GET", "/campaigns/count"))
 
     def get(self, campaign_id: str) -> Campaign:
         result = self._http.request("GET", f"/campaigns/{campaign_id}")
@@ -287,6 +301,27 @@ class CampaignsResource:
         result = self._http.request("POST", f"/campaigns/{campaign_id}/resume")
         return _make_campaign(_unwrap(result))
 
+    def get_approval(self, campaign_id: str) -> Dict[str, Any]:
+        """The campaign's copy approval state: required, status, up_to_date,
+        decided_by, decided_at and note. Requires read scope."""
+        result = self._http.request("GET", f"/campaigns/{campaign_id}/approval")
+        return _unwrap(result)
+
+    def request_approval(self, campaign_id: str) -> Dict[str, Any]:
+        """Ask the client to approve the copy (status becomes pending; the
+        workspace's viewers are notified in the app). Requires write scope."""
+        result = self._http.request("POST", f"/campaigns/{campaign_id}/approval/request")
+        return _unwrap(result)
+
+    def decide_approval(self, campaign_id: str, decision: str, note: Optional[str] = None) -> Dict[str, Any]:
+        """Record "approved" or "changes_requested" (a note is required for
+        changes_requested). Requires write scope."""
+        body: Dict[str, Any] = {"decision": decision}
+        if note is not None:
+            body["note"] = note
+        result = self._http.request("POST", f"/campaigns/{campaign_id}/approval", json_body=body)
+        return _unwrap(result)
+
     def remove_lead(self, campaign_id: str, lead_id: str) -> Dict[str, Any]:
         result = self._http.request("DELETE", f"/campaigns/{campaign_id}/leads/{lead_id}")
         return _unwrap(result) if isinstance(result, dict) else {}
@@ -294,6 +329,20 @@ class CampaignsResource:
     def remove_account(self, campaign_id: str, account_id: str) -> Dict[str, Any]:
         result = self._http.request("DELETE", f"/campaigns/{campaign_id}/accounts/{account_id}")
         return _unwrap(result) if isinstance(result, dict) else {}
+
+    def export_leads(
+        self,
+        campaign_id: str,
+        *,
+        status: Optional[str] = None,
+        search: Optional[str] = None,
+        tags: Optional[str] = None,
+        tag_match: Optional[str] = None,
+    ) -> str:
+        """The campaign's leads as CSV text (up to 100,000 rows, newest enrollment first), with the
+        same filters as ``list_leads``. Requires read scope."""
+        params: Dict[str, Any] = {"status": status, "search": search, "tags": tags, "tagMatch": tag_match}
+        return self._http.request_text("GET", f"/campaigns/{campaign_id}/leads/export", params=params)
 
     def list_leads(
         self,
@@ -303,12 +352,23 @@ class CampaignsResource:
         page_size: int = 50,
         status: Optional[str] = None,
         search: Optional[str] = None,
+        cursor: Optional[str] = None,
+        tags: Optional[str] = None,
+        tag_match: Optional[str] = None,
     ) -> Dict[str, Any]:
+        """``cursor``: pass ``""`` for cursor pagination, then ``meta["nextCursor"]``.
+        ``tags`` is comma separated; ``tag_match`` is ``any`` (default) or ``all``."""
         params: Dict[str, Any] = {"page": page, "pageSize": page_size}
         if status is not None:
             params["status"] = status
         if search is not None:
             params["search"] = search
+        if tags is not None:
+            params["tags"] = tags
+        if tag_match is not None:
+            params["tagMatch"] = tag_match
+        if cursor is not None:
+            params["cursor"] = cursor
         result = self._http.request("GET", f"/campaigns/{campaign_id}/leads", params=params)
         return result if isinstance(result, dict) else {}
 
@@ -319,6 +379,16 @@ class CampaignsResource:
     def duplicate(self, campaign_id: str) -> Campaign:
         """Copy settings, steps, A/B variants and sending accounts into a new draft named "<name> (Copy)". Leads are not copied."""
         result = self._http.request("POST", f"/campaigns/{campaign_id}/duplicate")
+        return _make_campaign(_unwrap(result))
+
+    def export(self, campaign_id: str) -> Dict[str, Any]:
+        """The campaign's settings, steps and A/B variants as a versioned document for ``import_campaign``. No leads, accounts or ids."""
+        result = self._http.request("POST", f"/campaigns/{campaign_id}/export")
+        return _unwrap(result) if isinstance(result, dict) else {}
+
+    def import_campaign(self, document: Dict[str, Any], *, name: Optional[str] = None) -> Campaign:
+        """Create a draft from an exported document. Unknown fields, another version or bad spin syntax raise ValidationError. No leads or accounts are attached."""
+        result = self._http.request("POST", "/campaigns/import", json_body=document, params={"name": name} if name else None)
         return _make_campaign(_unwrap(result))
 
     def share(self, campaign_id: str) -> Dict[str, Any]:
@@ -353,7 +423,10 @@ class CampaignsResource:
     ) -> Dict[str, Any]:
         """Send one REAL email through one of the campaign's accounts to ``to_email``.
         It counts against the account's daily and the workspace's monthly send
-        limits. Returns ``success``, ``message_id`` and ``error``."""
+        limits. Variables are filled as ``lead_id``, or as the campaign's first
+        lead when omitted; that lead is not emailed and its campaign status does
+        not change. Returns ``success``, ``message_id``, ``error`` and
+        ``filled_from_lead_id`` (``None`` when the campaign has no leads)."""
         payload: Dict[str, Any] = {
             "to_email": to_email, "account_id": account_id, "subject": subject, "body": body, "is_html": is_html,
         }
@@ -368,6 +441,16 @@ class CampaignsResource:
         """Remove up to 5,000 leads from a campaign that is not active. Returns ``removed``."""
         result = self._http.request(
             "POST", f"/campaigns/{campaign_id}/leads/bulk-remove", json_body={"lead_ids": lead_ids},
+        )
+        return _unwrap(result) if isinstance(result, dict) else {}
+
+    def move_leads(self, campaign_id: str, to_campaign_id: str, lead_ids: List[str]) -> Dict[str, Any]:
+        """Move up to 5,000 leads from a campaign that is not active into another campaign.
+        They start the target's sequence from step 1; blocked leads stay. Returns ``moved``,
+        ``already_in_target``, ``blocked`` and ``not_in_source``."""
+        result = self._http.request(
+            "POST", f"/campaigns/{campaign_id}/leads/move",
+            json_body={"to_campaign_id": to_campaign_id, "lead_ids": lead_ids},
         )
         return _unwrap(result) if isinstance(result, dict) else {}
 
@@ -393,6 +476,11 @@ class CampaignsResource:
         }
         params = {k: v for k, v in raw.items() if v is not None}
         result = self._http.request("GET", f"/campaigns/{campaign_id}/activity", params=params)
+        return _unwrap(result) if isinstance(result, dict) else {}
+
+    def sending_status(self, campaign_id: str) -> Dict[str, Any]:
+        """Why the campaign is or is not sending right now: status, sending window, account states, daily cap, queue and ``blocking_reasons``."""
+        result = self._http.request("GET", f"/campaigns/{campaign_id}/sending-status")
         return _unwrap(result) if isinstance(result, dict) else {}
 
     def cohorts(self, campaign_id: str, *, days: int = 30) -> List[Dict[str, Any]]:
@@ -428,13 +516,20 @@ class AsyncCampaignsResource:
         page: int = 1,
         page_size: int = 50,
         status: Optional[str] = None,
+        lead_email: Optional[str] = None,
+        tag_id: Optional[str] = None,
     ) -> AsyncPaginatedResponse[Campaign]:
         params: Dict[str, Any] = {
             "page": page,
             "pageSize": page_size,
             "status": status,
+            "leadEmail": lead_email,
+            "tagId": tag_id,
         }
         return await _async_fetch_page(self._http, "/campaigns", params, _make_campaign)
+
+    async def count(self) -> Dict[str, Any]:
+        return _unwrap(await self._http.request("GET", "/campaigns/count"))
 
     async def get(self, campaign_id: str) -> Campaign:
         result = await self._http.request("GET", f"/campaigns/{campaign_id}")
@@ -481,6 +576,27 @@ class AsyncCampaignsResource:
         result = await self._http.request("POST", f"/campaigns/{campaign_id}/resume")
         return _make_campaign(_unwrap(result))
 
+    async def get_approval(self, campaign_id: str) -> Dict[str, Any]:
+        """The campaign's copy approval state: required, status, up_to_date,
+        decided_by, decided_at and note. Requires read scope."""
+        result = await self._http.request("GET", f"/campaigns/{campaign_id}/approval")
+        return _unwrap(result)
+
+    async def request_approval(self, campaign_id: str) -> Dict[str, Any]:
+        """Ask the client to approve the copy (status becomes pending; the
+        workspace's viewers are notified in the app). Requires write scope."""
+        result = await self._http.request("POST", f"/campaigns/{campaign_id}/approval/request")
+        return _unwrap(result)
+
+    async def decide_approval(self, campaign_id: str, decision: str, note: Optional[str] = None) -> Dict[str, Any]:
+        """Record "approved" or "changes_requested" (a note is required for
+        changes_requested). Requires write scope."""
+        body: Dict[str, Any] = {"decision": decision}
+        if note is not None:
+            body["note"] = note
+        result = await self._http.request("POST", f"/campaigns/{campaign_id}/approval", json_body=body)
+        return _unwrap(result)
+
     async def remove_lead(self, campaign_id: str, lead_id: str) -> Dict[str, Any]:
         result = await self._http.request("DELETE", f"/campaigns/{campaign_id}/leads/{lead_id}")
         return _unwrap(result) if isinstance(result, dict) else {}
@@ -488,6 +604,19 @@ class AsyncCampaignsResource:
     async def remove_account(self, campaign_id: str, account_id: str) -> Dict[str, Any]:
         result = await self._http.request("DELETE", f"/campaigns/{campaign_id}/accounts/{account_id}")
         return _unwrap(result) if isinstance(result, dict) else {}
+
+    async def export_leads(
+        self,
+        campaign_id: str,
+        *,
+        status: Optional[str] = None,
+        search: Optional[str] = None,
+        tags: Optional[str] = None,
+        tag_match: Optional[str] = None,
+    ) -> str:
+        """Async variant of ``CampaignsResource.export_leads``."""
+        params: Dict[str, Any] = {"status": status, "search": search, "tags": tags, "tagMatch": tag_match}
+        return await self._http.request_text("GET", f"/campaigns/{campaign_id}/leads/export", params=params)
 
     async def list_leads(
         self,
@@ -497,12 +626,23 @@ class AsyncCampaignsResource:
         page_size: int = 50,
         status: Optional[str] = None,
         search: Optional[str] = None,
+        cursor: Optional[str] = None,
+        tags: Optional[str] = None,
+        tag_match: Optional[str] = None,
     ) -> Dict[str, Any]:
+        """``cursor``: pass ``""`` for cursor pagination, then ``meta["nextCursor"]``.
+        ``tags`` is comma separated; ``tag_match`` is ``any`` (default) or ``all``."""
         params: Dict[str, Any] = {"page": page, "pageSize": page_size}
         if status is not None:
             params["status"] = status
         if search is not None:
             params["search"] = search
+        if tags is not None:
+            params["tags"] = tags
+        if tag_match is not None:
+            params["tagMatch"] = tag_match
+        if cursor is not None:
+            params["cursor"] = cursor
         result = await self._http.request("GET", f"/campaigns/{campaign_id}/leads", params=params)
         return result if isinstance(result, dict) else {}
 
@@ -513,6 +653,16 @@ class AsyncCampaignsResource:
     async def duplicate(self, campaign_id: str) -> Campaign:
         """Copy settings, steps, A/B variants and sending accounts into a new draft named "<name> (Copy)". Leads are not copied."""
         result = await self._http.request("POST", f"/campaigns/{campaign_id}/duplicate")
+        return _make_campaign(_unwrap(result))
+
+    async def export(self, campaign_id: str) -> Dict[str, Any]:
+        """Async variant of ``CampaignsResource.export``."""
+        result = await self._http.request("POST", f"/campaigns/{campaign_id}/export")
+        return _unwrap(result) if isinstance(result, dict) else {}
+
+    async def import_campaign(self, document: Dict[str, Any], *, name: Optional[str] = None) -> Campaign:
+        """Async variant of ``CampaignsResource.import_campaign``."""
+        result = await self._http.request("POST", "/campaigns/import", json_body=document, params={"name": name} if name else None)
         return _make_campaign(_unwrap(result))
 
     async def share(self, campaign_id: str) -> Dict[str, Any]:
@@ -547,7 +697,10 @@ class AsyncCampaignsResource:
     ) -> Dict[str, Any]:
         """Send one REAL email through one of the campaign's accounts to ``to_email``.
         It counts against the account's daily and the workspace's monthly send
-        limits. Returns ``success``, ``message_id`` and ``error``."""
+        limits. Variables are filled as ``lead_id``, or as the campaign's first
+        lead when omitted; that lead is not emailed and its campaign status does
+        not change. Returns ``success``, ``message_id``, ``error`` and
+        ``filled_from_lead_id`` (``None`` when the campaign has no leads)."""
         payload: Dict[str, Any] = {
             "to_email": to_email, "account_id": account_id, "subject": subject, "body": body, "is_html": is_html,
         }
@@ -562,6 +715,16 @@ class AsyncCampaignsResource:
         """Remove up to 5,000 leads from a campaign that is not active. Returns ``removed``."""
         result = await self._http.request(
             "POST", f"/campaigns/{campaign_id}/leads/bulk-remove", json_body={"lead_ids": lead_ids},
+        )
+        return _unwrap(result) if isinstance(result, dict) else {}
+
+    async def move_leads(self, campaign_id: str, to_campaign_id: str, lead_ids: List[str]) -> Dict[str, Any]:
+        """Move up to 5,000 leads from a campaign that is not active into another campaign.
+        They start the target's sequence from step 1; blocked leads stay. Returns ``moved``,
+        ``already_in_target``, ``blocked`` and ``not_in_source``."""
+        result = await self._http.request(
+            "POST", f"/campaigns/{campaign_id}/leads/move",
+            json_body={"to_campaign_id": to_campaign_id, "lead_ids": lead_ids},
         )
         return _unwrap(result) if isinstance(result, dict) else {}
 
@@ -587,6 +750,11 @@ class AsyncCampaignsResource:
         }
         params = {k: v for k, v in raw.items() if v is not None}
         result = await self._http.request("GET", f"/campaigns/{campaign_id}/activity", params=params)
+        return _unwrap(result) if isinstance(result, dict) else {}
+
+    async def sending_status(self, campaign_id: str) -> Dict[str, Any]:
+        """Async variant of ``CampaignsResource.sending_status``."""
+        result = await self._http.request("GET", f"/campaigns/{campaign_id}/sending-status")
         return _unwrap(result) if isinstance(result, dict) else {}
 
     async def cohorts(self, campaign_id: str, *, days: int = 30) -> List[Dict[str, Any]]:

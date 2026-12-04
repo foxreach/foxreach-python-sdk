@@ -61,6 +61,11 @@ class WebhooksResource:
         }
         return _fetch_page(self._http, "/webhooks", params, _make_webhook)
 
+    def get(self, webhook_id: str) -> Webhook:
+        """One webhook by id. The signing secret is never returned here."""
+        result = self._http.request("GET", f"/webhooks/{webhook_id}")
+        return _make_webhook(_unwrap(result))
+
     def create(self, data: WebhookCreate) -> Webhook:
         body = {k: v for k, v in asdict(data).items() if v is not None}
         result = self._http.request("POST", "/webhooks", json_body=body)
@@ -119,6 +124,11 @@ class AsyncWebhooksResource:
             "pageSize": page_size,
         }
         return await _async_fetch_page(self._http, "/webhooks", params, _make_webhook)
+
+    async def get(self, webhook_id: str) -> Webhook:
+        """Async variant of `WebhooksResource.get`."""
+        result = await self._http.request("GET", f"/webhooks/{webhook_id}")
+        return _make_webhook(_unwrap(result))
 
     async def create(self, data: WebhookCreate) -> Webhook:
         body = {k: v for k, v in asdict(data).items() if v is not None}

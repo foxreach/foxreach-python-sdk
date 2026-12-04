@@ -295,6 +295,16 @@ class TestManagedInboxesResource:
         assert args[0][1] == "/managed-inboxes/orders/quote"
         assert result.get("totalCents") == 2000
 
+    def test_prewarm_inventory_and_quote_call_correct_paths(self):
+        http = _http({"data": {"items": [], "monthlyCents": 3500}})
+        r = ManagedInboxesResource(http)
+        assert r.list_prewarmed_domains()["monthlyCents"] == 3500
+        assert http.request.call_args[0] == ("GET", "/managed-inboxes/prewarm/inventory")
+        r.quote_prewarmed({"redirectUrl": "https://acme.com", "domains": [{"id": "provider:a"}]})
+        args = http.request.call_args
+        assert args[0] == ("POST", "/managed-inboxes/prewarm/quote")
+        assert args[1]["json_body"]["domains"][0]["id"] == "provider:a"
+
     def test_list_orders_calls_correct_path(self):
         http = _http({"data": {"items": []}})
         r = ManagedInboxesResource(http)
@@ -342,6 +352,12 @@ class TestTrackingDomainsResource:
         assert args[1]["json_body"] == {"domain": "track.mybrand.com"}
         assert td.id == "td_1"
         assert td.cname_target == "cname.foxreach.io"
+        assert td.is_default is False
+
+    def test_is_default_is_read(self):
+        http = _http({"data": {"id": "td_1", "domain": "track.mybrand.com", "status": "active",
+                               "isDefault": True}})
+        assert TrackingDomainsResource(http).verify("td_1").is_default is True
 
     def test_verify_calls_correct_path(self):
         http = _http({"data": {"id": "td_1", "domain": "track.mybrand.com", "status": "verified"}})
@@ -417,6 +433,21 @@ class TestEmailAccountsExtended:
         args = http.request.call_args
         assert args[0][0] == "POST"
         assert args[0][1] == "/email-accounts/acc_1/warmup/enable"
+        assert not args[1]["json_body"].get("restart")
+
+    def test_enable_warmup_restart_sends_restart(self):
+        http = _http({"data": _ACCOUNT_DATA})
+        r = EmailAccountsResource(http)
+        r.enable_warmup("acc_1", restart=True)
+        args = http.request.call_args
+        assert args[0][1] == "/email-accounts/acc_1/warmup/enable"
+        assert args[1]["json_body"] == {"restart": True}
+
+    def test_enable_warmup_returns_the_outcome(self):
+        outcome = {"action": "resumed", "day": 10, "step_back": False}
+        http = _http({"data": {**_ACCOUNT_DATA, "warmup_start": outcome}})
+        account = EmailAccountsResource(http).enable_warmup("acc_1")
+        assert account.warmup_start == outcome
 
     def test_disable_warmup_calls_correct_path(self):
         http = _http({"data": _ACCOUNT_DATA})
@@ -455,6 +486,15 @@ class TestEmailAccountsExtended:
         assert args[0][0] == "GET"
         assert args[0][1] == "/email-accounts/acc_1/warmup"
         assert isinstance(result, dict)
+
+    def test_microsoft_oauth_start_passes_the_login_hint(self):
+        http = _http({"data": {"url": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?x"}})
+        result = EmailAccountsResource(http).microsoft_oauth_start(login_hint="a@contoso.com")
+        args = http.request.call_args
+        assert args[0][0] == "POST"
+        assert args[0][1] == "/email-accounts/microsoft-oauth/start"
+        assert args[1]["params"] == {"loginHint": "a@contoso.com"}
+        assert "url" in result
 
     def test_google_oauth_start_calls_correct_path(self):
         http = _http({"data": {"url": "https://accounts.google.com/o/oauth2/auth?..."}})
@@ -685,6 +725,32 @@ class TestSequenceVariants:
         SequencesResource(http).update_variant("c1", "s1", "v1", VariantUpdate(weight=3))
         http.request.assert_called_once_with(
             "PATCH", "/campaigns/c1/sequences/s1/variants/v1", json_body={"weight": 3})
+
+    def test_variant_stats_open_rate_is_over_tracked_sends_and_nullable(self):
+        # B10: openRate divides by trackedSent (sends that carried the open
+        # pixel) and is null for a variant that was never tracked.
+        from foxreach.resources.campaigns import SequencesResource
+
+        http = _http({"data": [
+            {"variantId": "v1", "label": "A", "sent": 4, "trackedSent": 3, "opened": 1, "openRate": 33.3},
+            {"variantId": "v2", "label": "B", "sent": 2, "trackedSent": 0, "opened": 0, "openRate": None},
+        ]})
+        a, b = SequencesResource(http).variant_stats("c1", "s1")
+        assert (a.tracked_sent, a.opened, a.open_rate) == (3, 1, 33.3)
+        assert (b.tracked_sent, b.open_rate) == (0, None)
+
+    def test_campaign_and_analytics_carry_the_tracked_count_and_rate(self):
+        from foxreach.resources.analytics import _make_campaign_analytics, _make_overview
+        from foxreach.resources.campaigns import _make_campaign
+
+        c = _make_campaign({"id": "c1", "name": "C", "total_opened": 81, "total_open_tracked": 233,
+                            "open_rate": 34.8})
+        assert (c.total_open_tracked, c.open_rate) == (233, 34.8)
+        assert _make_campaign({"id": "c2", "name": "P"}).open_rate is None
+        stats = _make_campaign_analytics({"opened": 81, "tracked_sent": 233, "open_rate": 34.8})
+        assert (stats.tracked_sent, stats.open_rate) == (233, 34.8)
+        overview = _make_overview({"tracked_sent": 0, "open_rate": None})
+        assert (overview.tracked_sent, overview.open_rate) == (0, None)
 
     def test_list_delete_and_stats(self):
         from foxreach.resources.campaigns import SequencesResource

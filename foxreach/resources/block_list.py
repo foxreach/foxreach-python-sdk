@@ -56,6 +56,25 @@ class BlockListResource:
         """List blocked emails and domains. Requires read scope."""
         return _fetch_page(self._http, "/block-list", _list_params(page, page_size, search, kind), _make_entry)
 
+    def get(self, entry_id: str) -> BlockListEntry:
+        """One entry by id. Requires read scope."""
+        result = self._http.request("GET", f"/block-list/{entry_id}")
+        data = _unwrap(result) if isinstance(result, dict) else {}
+        return _make_entry(data if isinstance(data, dict) else {})
+
+    def update_note(self, entry_id: str, note: Optional[str]) -> BlockListEntry:
+        """Set the note on an entry, or clear it with ``None``. Requires write scope."""
+        result = self._http.request("PATCH", f"/block-list/{entry_id}", json_body={"note": note})
+        data = _unwrap(result) if isinstance(result, dict) else {}
+        return _make_entry(data if isinstance(data, dict) else {})
+
+    def clear(self, *, confirm: bool) -> int:
+        """Remove every entry and return how many were deleted. ``confirm=True`` is required;
+        there is no undo, so export first. Requires write scope."""
+        result = self._http.request("DELETE", "/block-list", params={"confirm": "true" if confirm else "false"})
+        data = _unwrap(result) if isinstance(result, dict) else {}
+        return int(data.get("deleted", 0)) if isinstance(data, dict) else 0
+
     def add(self, value: str, *, note: Optional[str] = None) -> BlockListEntry:
         """Block one email or domain. Requires write scope."""
         body: dict = {"value": value}
@@ -106,6 +125,24 @@ class AsyncBlockListResource:
         return await _async_fetch_page(
             self._http, "/block-list", _list_params(page, page_size, search, kind), _make_entry,
         )
+
+    async def get(self, entry_id: str) -> BlockListEntry:
+        """One entry by id."""
+        result = await self._http.request("GET", f"/block-list/{entry_id}")
+        data = _unwrap(result) if isinstance(result, dict) else {}
+        return _make_entry(data if isinstance(data, dict) else {})
+
+    async def update_note(self, entry_id: str, note: Optional[str]) -> BlockListEntry:
+        """Set the note on an entry, or clear it with ``None``."""
+        result = await self._http.request("PATCH", f"/block-list/{entry_id}", json_body={"note": note})
+        data = _unwrap(result) if isinstance(result, dict) else {}
+        return _make_entry(data if isinstance(data, dict) else {})
+
+    async def clear(self, *, confirm: bool) -> int:
+        """Remove every entry and return how many were deleted. ``confirm=True`` is required."""
+        result = await self._http.request("DELETE", "/block-list", params={"confirm": "true" if confirm else "false"})
+        data = _unwrap(result) if isinstance(result, dict) else {}
+        return int(data.get("deleted", 0)) if isinstance(data, dict) else 0
 
     async def add(self, value: str, *, note: Optional[str] = None) -> BlockListEntry:
         """Block one email or domain."""

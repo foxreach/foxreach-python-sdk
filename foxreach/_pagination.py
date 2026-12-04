@@ -48,12 +48,14 @@ class PaginatedResponse(Generic[T]):
         return len(self.data)
 
     def has_next_page(self) -> bool:
+        if self.meta.cursor_mode:
+            return self.meta.next_cursor is not None
         return self.meta.page < self.meta.total_pages
 
     def next_page(self) -> PaginatedResponse[T]:
         if not self.has_next_page():
             raise StopIteration("No more pages")
-        params = {**self._params, "page": self.meta.page + 1}
+        params = _next_params(self._params, self.meta)
         return _fetch_page(
             self._http,
             self._path,
@@ -98,12 +100,14 @@ class AsyncPaginatedResponse(Generic[T]):
         return len(self.data)
 
     def has_next_page(self) -> bool:
+        if self.meta.cursor_mode:
+            return self.meta.next_cursor is not None
         return self.meta.page < self.meta.total_pages
 
     async def next_page(self) -> AsyncPaginatedResponse[T]:
         if not self.has_next_page():
             raise StopAsyncIteration("No more pages")
-        params = {**self._params, "page": self.meta.page + 1}
+        params = _next_params(self._params, self.meta)
         return await _async_fetch_page(
             self._http,
             self._path,
@@ -132,7 +136,15 @@ def _build_meta(raw: dict) -> PaginationMeta:
         page_size=raw.get("page_size", 50),
         total=raw.get("total", 0),
         total_pages=raw.get("total_pages", 0),
+        next_cursor=raw.get("next_cursor"),
+        cursor_mode="next_cursor" in raw,
     )
+
+
+def _next_params(params: Dict[str, Any], meta: PaginationMeta) -> Dict[str, Any]:
+    if meta.cursor_mode:
+        return {**params, "cursor": meta.next_cursor}
+    return {**params, "page": meta.page + 1}
 
 
 def _fetch_page(

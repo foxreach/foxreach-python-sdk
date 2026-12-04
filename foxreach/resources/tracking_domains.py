@@ -25,6 +25,7 @@ def _make_domain(data: dict) -> TrackingDomain:
         created_by=data.get("createdBy", data.get("created_by")),
         created_at=data.get("createdAt", data.get("created_at")),
         updated_at=data.get("updatedAt", data.get("updated_at")),
+        is_default=bool(data.get("isDefault", data.get("is_default", False))),
     )
 
 

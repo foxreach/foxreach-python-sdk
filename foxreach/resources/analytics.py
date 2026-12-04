@@ -24,6 +24,8 @@ def _make_overview(data: dict) -> OverviewStats:
         total_sent=data.get("total_sent", 0),
         total_replies=data.get("total_replies", 0),
         reply_rate=data.get("reply_rate", 0.0),
+        tracked_sent=data.get("tracked_sent", 0) or 0,
+        open_rate=data.get("open_rate"),
         account_health_avg=data.get("account_health_avg"),
     )
 
@@ -46,6 +48,8 @@ def _make_campaign_analytics(data: dict) -> CampaignAnalytics:
         bounced=data.get("bounced", 0),
         replied=data.get("replied", 0),
         opened=data.get("opened", 0),
+        tracked_sent=data.get("tracked_sent", 0) or 0,
+        open_rate=data.get("open_rate"),
         reply_rate=data.get("reply_rate", 0.0),
         bounce_rate=data.get("bounce_rate", 0.0),
         daily_stats=daily,
@@ -63,6 +67,12 @@ class AnalyticsResource:
     def campaign(self, campaign_id: str) -> CampaignAnalytics:
         result = self._http.request("GET", f"/analytics/campaigns/{campaign_id}")
         return _make_campaign_analytics(_unwrap(result))
+
+    def campaigns(self, campaign_ids: Any) -> Any:
+        """Stats for up to 50 campaigns in one call: ``{"campaigns": [...], "notFound": [...]}``. Accepts a list of ids or a comma-separated string. Requires read scope."""
+        ids = campaign_ids if isinstance(campaign_ids, str) else ",".join(campaign_ids)
+        result = self._http.request("GET", "/analytics/campaigns", params={"ids": ids})
+        return _pa3_data(result)
 
     def account(self, account_id: Any) -> Any:
         """Sends, rates, health score and the last 14 days of sends for one email account. Requires read scope."""
@@ -115,6 +125,12 @@ class AsyncAnalyticsResource:
     async def campaign(self, campaign_id: str) -> CampaignAnalytics:
         result = await self._http.request("GET", f"/analytics/campaigns/{campaign_id}")
         return _make_campaign_analytics(_unwrap(result))
+
+    async def campaigns(self, campaign_ids: Any) -> Any:
+        """Async variant of ``AnalyticsResource.campaigns``."""
+        ids = campaign_ids if isinstance(campaign_ids, str) else ",".join(campaign_ids)
+        result = await self._http.request("GET", "/analytics/campaigns", params={"ids": ids})
+        return _pa3_data(result)
 
     async def account(self, account_id: Any) -> Any:
         """Sends, rates, health score and the last 14 days of sends for one email account. Requires read scope."""

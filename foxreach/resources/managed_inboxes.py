@@ -21,6 +21,7 @@ def _make_config(data: dict) -> ManagedInboxConfig:
         max_domains_per_order=data.get("maxDomainsPerOrder", data.get("max_domains_per_order", 0)),
         registration_years=data.get("registrationYears", data.get("registration_years", 1)),
         default_daily_limit=data.get("defaultDailyLimit", data.get("default_daily_limit", 0)),
+        co_promo=data.get("coPromo", data.get("co_promo")),
     )
 
 
@@ -90,6 +91,19 @@ class ManagedInboxesResource:
         result = self._http.request("POST", "/managed-inboxes/orders/quote", json_body=data)
         return _unwrap(result) if isinstance(result, dict) else {}
 
+    def list_prewarmed_domains(self) -> dict:
+        """Pre-warmed domains for sale: each sold whole (domain and mailboxes,
+        already warmed) for one flat monthly price. Read-only; buying happens in
+        the FoxReach app."""
+        result = self._http.request("GET", "/managed-inboxes/prewarm/inventory")
+        return _unwrap(result) if isinstance(result, dict) else {}
+
+    def quote_prewarmed(self, data: dict) -> dict:
+        """Price pre-warmed domains and check they are still for sale. Never
+        charges money or reserves anything."""
+        result = self._http.request("POST", "/managed-inboxes/prewarm/quote", json_body=data)
+        return _unwrap(result) if isinstance(result, dict) else {}
+
     def list_orders(self) -> List[ManagedOrder]:
         """List managed inbox orders for the workspace."""
         result = self._http.request("GET", "/managed-inboxes/orders")
@@ -151,6 +165,16 @@ class AsyncManagedInboxesResource:
     async def quote_order(self, data: dict) -> dict:
         """Get a price quote for an order."""
         result = await self._http.request("POST", "/managed-inboxes/orders/quote", json_body=data)
+        return _unwrap(result) if isinstance(result, dict) else {}
+
+    async def list_prewarmed_domains(self) -> dict:
+        """Pre-warmed domains for sale (read-only)."""
+        result = await self._http.request("GET", "/managed-inboxes/prewarm/inventory")
+        return _unwrap(result) if isinstance(result, dict) else {}
+
+    async def quote_prewarmed(self, data: dict) -> dict:
+        """Price pre-warmed domains. Never charges money."""
+        result = await self._http.request("POST", "/managed-inboxes/prewarm/quote", json_body=data)
         return _unwrap(result) if isinstance(result, dict) else {}
 
     async def list_orders(self) -> List[ManagedOrder]:
