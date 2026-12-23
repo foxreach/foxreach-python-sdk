@@ -32,8 +32,16 @@ def _to_camel(name: str) -> str:
     return _SNAKE_TO_CAMEL_RE.sub(lambda m: m.group(1).upper(), name)
 
 
-_OPAQUE_KEYS_SNAKE = frozenset({"custom_fields"})
-_OPAQUE_KEYS_CAMEL = frozenset({"customFields"})
+# Values whose own keys are data (custom field names, ISO currency codes), so
+# they keep their case.
+_OPAQUE_KEYS_SNAKE = frozenset({
+    "custom_fields", "value_by_currency", "open_value_by_currency",
+    "won_value_by_currency", "lost_value_by_currency",
+})
+_OPAQUE_KEYS_CAMEL = frozenset({
+    "customFields", "valueByCurrency", "openValueByCurrency",
+    "wonValueByCurrency", "lostValueByCurrency",
+})
 
 
 def _keys_to_snake(obj: Any) -> Any:

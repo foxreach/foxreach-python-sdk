@@ -1,11 +1,12 @@
 """leads.list and leads.export send tagMatch only when given (2026-11-25)."""
+import asyncio
 import os
 import sys
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from foxreach.resources.leads import LeadsResource
+from foxreach.resources.leads import AsyncLeadsResource, LeadsResource
 from foxreach import LeadCreate
 
 
@@ -54,6 +55,29 @@ def test_export_sends_every_filter_and_list_sends_label_match():
     http2.request_paginated.return_value = ([], {"total": 0, "page": 1, "pageSize": 50, "totalPages": 0})
     LeadsResource(http2).list(label_id="l1,l2", label_match="all")
     assert http2.request_paginated.call_args.kwargs["params"]["labelMatch"] == "all"
+
+
+def test_export_sends_the_owner():
+    http = _http({"data": {"id": "j1", "type": "lead_export", "status": "pending"}})
+    LeadsResource(http).export(owner_user_id="unassigned")
+    http.request.assert_called_with("POST", "/leads/export", json_body={"ownerUserId": "unassigned"})
+
+
+def test_export_sends_the_pipeline_stage():
+    http = _http({"data": {"id": "j1", "type": "lead_export", "status": "pending"}})
+    LeadsResource(http).export(pipeline_stage_id="st1")
+    http.request.assert_called_with("POST", "/leads/export", json_body={"pipelineStageId": "st1"})
+    async_http = MagicMock()
+    async_http.request = AsyncMock(return_value={"data": {"id": "j1", "type": "lead_export", "status": "pending"}})
+    asyncio.run(AsyncLeadsResource(async_http).export(pipeline_stage_id="none"))
+    async_http.request.assert_called_with("POST", "/leads/export", json_body={"pipelineStageId": "none"})
+
+
+def test_async_export_sends_the_owner():
+    http = MagicMock()
+    http.request = AsyncMock(return_value={"data": {"id": "j1", "type": "lead_export", "status": "pending"}})
+    asyncio.run(AsyncLeadsResource(http).export(owner_user_id="u1"))
+    http.request.assert_called_with("POST", "/leads/export", json_body={"ownerUserId": "u1"})
 
 
 def test_bulk_import_sends_the_existing_lead_flags_only_when_set():

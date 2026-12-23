@@ -64,7 +64,13 @@ class PaginatedResponse(Generic[T]):
         )
 
     def auto_paging_iter(self) -> Iterator[T]:
-        """Iterate through all items across all pages."""
+        """Iterate through all items across all pages.
+
+        Each page is requested when the loop gets to it. On lists with page numbers, an
+        item that leaves the filter or moves while you loop (a task you complete) makes
+        the next page skip others. Collect all items first, then change them, or keep
+        asking for page 1 of a filter that changed items leave, such as open tasks.
+        """
         page: PaginatedResponse[T] = self
         while True:
             yield from page.data
@@ -116,7 +122,13 @@ class AsyncPaginatedResponse(Generic[T]):
         )
 
     async def auto_paging_iter(self) -> AsyncIterator[T]:
-        """Async iterate through all items across all pages."""
+        """Async iterate through all items across all pages.
+
+        Each page is requested when the loop gets to it. On lists with page numbers, an
+        item that leaves the filter or moves while you loop (a task you complete) makes
+        the next page skip others. Collect all items first, then change them, or keep
+        asking for page 1 of a filter that changed items leave, such as open tasks.
+        """
         page: AsyncPaginatedResponse[T] = self
         while True:
             for item in page.data:

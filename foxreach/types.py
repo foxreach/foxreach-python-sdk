@@ -1,7 +1,17 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import warnings
+from dataclasses import InitVar, dataclass, field
 from typing import Any, Dict, List, Optional
+
+
+def _warn_ignored(keyword: str, use: str) -> None:
+    """A keyword earlier versions accepted and the API never applied. Warned, not
+    refused, so an upgrade does not break code that passes it."""
+    warnings.warn(
+        f"{keyword} has no effect here: the API ignores it, so it is not sent. Use {use} instead.",
+        FutureWarning, stacklevel=4,  # helper, __post_init__, __init__, caller
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -28,6 +38,15 @@ class Lead:
     interest_status: Optional[str] = None
     interest_status_source: Optional[str] = None
     interest_status_updated_at: Optional[str] = None
+    # CRM pipeline: the stage the lead sits in (None when unstaged), the deal
+    # value and currency, when it last changed stage and the next follow-up.
+    pipeline_stage_id: Optional[str] = None
+    # Brief of that stage (id, name, color, kind, position), or None.
+    pipeline_stage: Optional[Dict[str, Any]] = None
+    deal_value: Optional[float] = None
+    deal_currency: Optional[str] = None
+    stage_updated_at: Optional[str] = None
+    next_follow_up_at: Optional[str] = None
     labels: List["LeadLabel"] = field(default_factory=list)
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
@@ -82,6 +101,13 @@ class LeadUpdate:
     tags: Optional[List[str]] = None
     notes: Optional[str] = None
     interest_status: Optional[str] = None
+    # CRM fields. None leaves a field as it is; to clear one, use
+    # crm.update_lead(lead_id, field=None) or crm.move_lead(lead_id, None).
+    pipeline_stage_id: Optional[str] = None
+    deal_value: Optional[float] = None
+    deal_currency: Optional[str] = None
+    owner_user_id: Optional[str] = None
+    next_follow_up_at: Optional[str] = None
 
 
 @dataclass
@@ -127,6 +153,13 @@ class Campaign:
     updated_at: Optional[str] = None
     started_at: Optional[str] = None
     completed_at: Optional[str] = None
+    # 0-59, with sending_start_hour and sending_end_hour.
+    sending_start_minute: int = 0
+    sending_end_minute: int = 0
+    # Emails waiting in the send queue. Counted by campaigns.list() and get().
+    queued_today: int = 0
+    # Background the AI reply drafts use for this campaign.
+    context: Optional[str] = None
 
 
 @dataclass
@@ -141,6 +174,9 @@ class CampaignCreate:
     track_opens: Optional[bool] = None
     track_opens_first_step: Optional[bool] = None
     track_clicks: Optional[bool] = None
+    # 0-59. Days are 0=Sunday..6=Saturday, hours 0-23.
+    sending_start_minute: Optional[int] = None
+    sending_end_minute: Optional[int] = None
 
 
 @dataclass
@@ -155,6 +191,9 @@ class CampaignUpdate:
     track_opens: Optional[bool] = None
     track_opens_first_step: Optional[bool] = None
     track_clicks: Optional[bool] = None
+    # 0-59. Days are 0=Sunday..6=Saturday, hours 0-23.
+    sending_start_minute: Optional[int] = None
+    sending_end_minute: Optional[int] = None
 
 
 # ---------------------------------------------------------------------------
@@ -171,6 +210,7 @@ class Sequence:
     body: str = ""
     delay_days: int = 0
     delay_hours: int = 0
+    # Has no effect: a reply always ends the sequence for that lead.
     send_only_if_no_reply: bool = True
     send_as_html: bool = False
     created_at: Optional[str] = None
@@ -191,8 +231,40 @@ class SequenceCreate:
     name: Optional[str] = None
     delay_days: int = 1
     delay_hours: Optional[int] = None
+    # Has no effect: a reply always ends the sequence for that lead.
     send_only_if_no_reply: Optional[bool] = None
     send_as_html: Optional[bool] = None
+
+
+@dataclass
+class AiSequenceRequest:
+    """Body of POST /campaigns/{id}/sequences/ai-write.
+
+    ``audience`` and ``offer`` left as ``None`` are filled from the workspace
+    owner's onboarding answers. ``steps`` is 2 to 4. ``replace=True``
+    overwrites the emails a draft already has.
+    """
+
+    audience: Optional[str] = None
+    offer: Optional[str] = None
+    angle: Optional[str] = None
+    steps: int = 3
+    replace: bool = False
+
+
+@dataclass(frozen=True)
+class AiSequenceJob:
+    """The queued writing job. Poll ``client.jobs.get(job_id)`` until its
+    status is ``completed`` or ``failed``; ``result`` then carries ``steps``
+    and ``credits_used``."""
+
+    job_id: str
+    campaign_id: str
+    status: str
+    steps: Optional[int] = None
+    credits_used: int = 0
+    error: Optional[str] = None
+    error_code: Optional[str] = None
 
 
 @dataclass
@@ -202,6 +274,7 @@ class SequenceUpdate:
     body: Optional[str] = None
     delay_days: Optional[int] = None
     delay_hours: Optional[int] = None
+    # Has no effect: a reply always ends the sequence for that lead.
     send_only_if_no_reply: Optional[bool] = None
     send_as_html: Optional[bool] = None
 
@@ -305,7 +378,7 @@ class EmailAccount:
     email: str
     display_name: Optional[str] = None
     provider: Optional[str] = None
-    daily_limit: int = 50
+    daily_limit: int = 15
     sent_today: int = 0
     is_active: bool = True
     warmup_enabled: bool = False
@@ -318,9 +391,12 @@ class EmailAccount:
     # Campaign sending paused (email_accounts.pause_sending); None = sending.
     sending_paused_at: Optional[str] = None
     sending_paused_reason: Optional[str] = None
+    # True while a Microsoft mailbox is still on FoxReach's previous Microsoft
+    # app. It works; reconnecting with Sign in with Microsoft moves it.
+    needs_reconnect: bool = False
     # Only on the result of a warmup turn-on (enable_warmup, update with
     # warmup_enabled=True): {"action": "unchanged"|"started"|"resumed"|
-    # "restarted", "day": int, "step_back": bool}. None otherwise.
+    # "restarted"|"preset", "day": int, "step_back": bool}. None otherwise.
     warmup_start: Optional[Dict[str, Any]] = None
     # The provider's raw error text from the last failed check, or None.
     last_error: Optional[str] = None
@@ -340,6 +416,8 @@ class Thread:
     from_email: Optional[str] = None
     to_email: Optional[str] = None
     subject: Optional[str] = None
+    # body, body_plain and account_id: only on get() and update(). They are
+    # None on list_threads(), which sends body_preview instead.
     body: Optional[str] = None
     body_plain: Optional[str] = None
     category: Optional[str] = None
@@ -349,6 +427,11 @@ class Thread:
     lead_id: Optional[str] = None
     account_id: Optional[str] = None
     received_at: Optional[str] = None
+    # Files on the reply: [{index, name, type, size}], not the content. None for
+    # older replies nobody has opened since this was added.
+    attachments: Optional[List[Dict[str, Any]]] = None
+    # First 200 characters of the plain-text body. Only on list_threads().
+    body_preview: Optional[str] = None
 
 
 @dataclass
@@ -415,7 +498,13 @@ class CampaignAnalytics:
     open_rate: Optional[float] = None
     reply_rate: float = 0.0
     bounce_rate: float = 0.0
+    # Deprecated: always empty, the API does not send it here. Use
+    # analytics.campaign_daily(campaign_id)["daily"].
     daily_stats: List[DailyStat] = field(default_factory=list)
+    id: str = ""
+    name: str = ""
+    status: str = ""
+    total_leads: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -428,6 +517,44 @@ class WebhookEvent:
     type: str
     payload: Dict[str, Any] = field(default_factory=dict)
     timestamp: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class LeadStageChangedPayload:
+    """Payload data of a ``lead.stage_changed`` webhook event. Build it from
+    the event's camelCase payload with ``LeadStageChangedPayload.from_payload``."""
+    lead_id: str
+    email: str
+    previous_stage_id: Optional[str] = None
+    previous_stage_name: Optional[str] = None
+    stage_id: Optional[str] = None
+    stage_name: Optional[str] = None
+    stage_kind: Optional[str] = None
+    deal_value: Optional[float] = None
+    deal_currency: Optional[str] = None
+    owner_user_id: Optional[str] = None
+    actor: str = ""
+    reason: Optional[str] = None
+
+    @classmethod
+    def from_payload(cls, data: Dict[str, Any]) -> "LeadStageChangedPayload":
+        def get(camel: str, snake: str) -> Any:
+            return data[camel] if camel in data else data.get(snake)
+
+        return cls(
+            lead_id=get("leadId", "lead_id") or "",
+            email=data.get("email") or "",
+            previous_stage_id=get("previousStageId", "previous_stage_id"),
+            previous_stage_name=get("previousStageName", "previous_stage_name"),
+            stage_id=get("stageId", "stage_id"),
+            stage_name=get("stageName", "stage_name"),
+            stage_kind=get("stageKind", "stage_kind"),
+            deal_value=get("dealValue", "deal_value"),
+            deal_currency=get("dealCurrency", "deal_currency"),
+            owner_user_id=get("ownerUserId", "owner_user_id"),
+            actor=data.get("actor") or "",
+            reason=data.get("reason"),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -497,10 +624,22 @@ class EmailAccountCreate:
     provider: str = "other"
     display_name: Optional[str] = None
     timezone: Optional[str] = None
+    # Campaign emails per day. Unset means the server default of 15, the
+    # recommended limit; a highly warmed inbox can go up to 30.
     daily_limit: Optional[int] = None
-    warmup_enabled: Optional[bool] = None
-    warmup_daily_limit: Optional[int] = None
-    warmup_ramp_up_days: Optional[int] = None
+    # Not part of the create call: accepted with a warning and never sent.
+    warmup_enabled: InitVar[Optional[bool]] = None
+    warmup_daily_limit: InitVar[Optional[int]] = None
+    warmup_ramp_up_days: InitVar[Optional[int]] = None
+
+    def __post_init__(self, warmup_enabled, warmup_daily_limit, warmup_ramp_up_days) -> None:
+        if warmup_enabled:  # False is what a new account gets anyway
+            _warn_ignored("warmup_enabled", "email_accounts.enable_warmup(account_id) after create")
+        if warmup_daily_limit is not None:
+            _warn_ignored("warmup_daily_limit",
+                          "email_accounts.update(account_id, EmailAccountUpdate(warmup_daily_limit=...)) after create")
+        if warmup_ramp_up_days is not None:
+            _warn_ignored("warmup_ramp_up_days", "workspace.update_defaults(warmup_ramp_up_days=...) before create")
 
 
 @dataclass
@@ -511,14 +650,28 @@ class EmailAccountUpdate:
     warmup_enabled: Optional[bool] = None
     # With warmup_enabled=True: start the ramp over at day 0 instead of resuming it.
     restart: Optional[bool] = None
+    # With warmup_enabled=True: already warmed up. Warmup emails per day the
+    # mailbox sends now (1 to warmup_daily_limit); the ramp starts on that day.
+    warmup_current_per_day: Optional[int] = None
+    # 1 to 50, the same on every plan. A warming account keeps today's volume.
     warmup_daily_limit: Optional[int] = None
-    warmup_ramp_up_days: Optional[int] = None
+    # Not part of the update call: accepted with a warning and never sent.
+    warmup_ramp_up_days: InitVar[Optional[int]] = None
     is_active: Optional[bool] = None
+
+    def __post_init__(self, warmup_ramp_up_days) -> None:
+        if warmup_ramp_up_days is not None:
+            _warn_ignored("warmup_ramp_up_days",
+                          "workspace.update_defaults(warmup_ramp_up_days=...), which applies to new accounts,")
 
 
 @dataclass
 class ReconnectRequest:
     password: str
+    smtp_host: Optional[str] = None
+    smtp_port: Optional[int] = None
+    imap_host: Optional[str] = None
+    imap_port: Optional[int] = None
 
 
 # ---------------------------------------------------------------------------
@@ -589,6 +742,8 @@ class TrackingDomain:
     domain: str = ""
     status: str = "pending"
     cname_target: Optional[str] = None
+    # Deprecated, always None: cf_hostname_id, created_by and updated_at. The
+    # API does not send them.
     cf_hostname_id: Optional[str] = None
     failure_reason: Optional[str] = None
     created_by: Optional[str] = None
@@ -597,6 +752,9 @@ class TrackingDomain:
     # The workspace default: used by senders whose domain has no tracking
     # domain of its own (the oldest-verified active one).
     is_default: bool = False
+    ssl_status: Optional[str] = None
+    verified_at: Optional[str] = None
+    last_checked_at: Optional[str] = None
 
 
 @dataclass
@@ -639,6 +797,7 @@ class Subscription:
     pending_plan_effective_at: Optional[str] = None
     grace_ends_at: Optional[str] = None
     lifetime_grant: bool = False
+    lifetime_source: Optional[str] = None
     has_billing_account: bool = False
     trial: Optional[Dict[str, Any]] = None
     usage: Dict[str, Any] = field(default_factory=dict)
@@ -677,10 +836,14 @@ class ManagedOrder:
     id: str = ""
     status: str = ""
     platform: Optional[str] = None
+    #: The domains' first year plus one month of mailboxes.
     total_cents: int = 0
     domains: List[Dict[str, Any]] = field(default_factory=list)
+    #: Every mailbox of the order, across its domains.
     mailboxes: List[Dict[str, Any]] = field(default_factory=list)
     created_at: Optional[str] = None
+    #: Our team is checking this order and emails the customer.
+    under_review: bool = False
 
 
 @dataclass(frozen=True)
@@ -731,6 +894,7 @@ class LeadFinderList:
     kind: Optional[str] = None
     item_count: int = 0
     created_at: Optional[str] = None
+    updated_at: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -738,8 +902,14 @@ class LeadFinderSavedSearch:
     id: str = ""
     name: str = ""
     filters: Optional[Dict[str, Any]] = None
+    # Deprecated: the same number as last_total.
     last_count: Optional[int] = None
     created_at: Optional[str] = None
+    kind: Optional[str] = None  # people | companies
+    last_run_at: Optional[str] = None
+    # Matches at the last run; None when it never ran.
+    last_total: Optional[int] = None
+    alert_enabled: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -790,3 +960,70 @@ class Me:
     plan: Dict[str, Any] = field(default_factory=dict)
     rate_limit: Dict[str, Any] = field(default_factory=dict)
     credits: Dict[str, Any] = field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+# CRM pipeline
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class PipelineStage:
+    """A CRM pipeline stage. ``kind`` is open, won or lost; ``color`` is one of
+    neutral, brand, success, warning, error or info."""
+    id: str
+    name: str
+    color: str = "neutral"
+    kind: str = "open"
+    position: int = 0
+    lead_count: int = 0
+    # Raw sum of deal values across every currency; use value_by_currency.
+    total_value: float = 0.0
+    # Deal value totals per ISO currency code, for example {"USD": 4800.0}.
+    value_by_currency: Dict[str, float] = field(default_factory=dict)
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    # Only on crm.pipeline(): the stage's leads, at most limit_per_stage.
+    leads: List[Lead] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class PipelineSummary:
+    total_deals: int = 0
+    open_count: int = 0
+    open_value: float = 0.0
+    won_count: int = 0
+    won_value: float = 0.0
+    lost_count: int = 0
+    lost_value: float = 0.0
+    unstaged_count: int = 0
+    open_tasks_count: int = 0
+    # Per ISO currency code. The *_value fields above add raw amounts across
+    # currencies; prefer these.
+    open_value_by_currency: Dict[str, float] = field(default_factory=dict)
+    won_value_by_currency: Dict[str, float] = field(default_factory=dict)
+    lost_value_by_currency: Dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Pipeline:
+    stages: List[PipelineStage] = field(default_factory=list)
+    summary: PipelineSummary = field(default_factory=PipelineSummary)
+
+
+@dataclass(frozen=True)
+class CrmTask:
+    """A follow-up task on a lead. ``lead`` and ``assignee`` are short dicts
+    (lead: id, email, first_name, last_name, company; assignee: id, name,
+    email, avatar_url) when the API includes them."""
+    id: str
+    lead_id: str
+    title: str
+    due_at: Optional[str] = None
+    completed_at: Optional[str] = None
+    completed: bool = False
+    assigned_user_id: Optional[str] = None
+    created_by_user_id: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    lead: Optional[Dict[str, Any]] = None
+    assignee: Optional[Dict[str, Any]] = None

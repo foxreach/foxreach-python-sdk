@@ -4,6 +4,7 @@ from dataclasses import asdict
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
 from ..types import (
+    AiSequenceJob, AiSequenceRequest,
     Campaign, CampaignCreate, CampaignUpdate, Sequence, SequenceCreate, SequenceUpdate,
     SequenceVariant, VariantCreate, VariantStats, VariantUpdate,
 )
@@ -45,6 +46,10 @@ def _make_campaign(data: dict) -> Campaign:
         updated_at=data.get("updated_at"),
         started_at=data.get("started_at"),
         completed_at=data.get("completed_at"),
+        sending_start_minute=data.get("sending_start_minute", 0),
+        sending_end_minute=data.get("sending_end_minute", 0),
+        queued_today=data.get("queued_today", 0),
+        context=data.get("context"),
     )
 
 
@@ -104,6 +109,22 @@ def _unwrap(result: Any) -> Any:
     return result
 
 
+def _make_ai_sequence_job(data: dict) -> AiSequenceJob:
+    return AiSequenceJob(
+        job_id=data.get("job_id", ""),
+        campaign_id=data.get("campaign_id", ""),
+        status=data.get("status", "pending"),
+        steps=data.get("steps"),
+        credits_used=data.get("credits_used") or 0,
+        error=data.get("error"),
+        error_code=data.get("error_code"),
+    )
+
+
+def _ai_sequence_body(data: Optional[AiSequenceRequest]) -> dict:
+    return {k: v for k, v in asdict(data or AiSequenceRequest()).items() if v is not None}
+
+
 # ---------------------------------------------------------------------------
 # Sequences (nested resource)
 # ---------------------------------------------------------------------------
@@ -135,6 +156,17 @@ class SequencesResource:
 
     def delete(self, campaign_id: str, sequence_id: str) -> None:
         self._http.request("DELETE", f"/campaigns/{campaign_id}/sequences/{sequence_id}")
+
+    def write_with_ai(self, campaign_id: str, data: Optional[AiSequenceRequest] = None) -> AiSequenceJob:
+        """Write a 2-4 step plain-text cold sequence into a draft campaign.
+        Runs in the background: poll ``client.jobs.get(job.job_id)``. Costs 1
+        AI credit, charged only when the steps are written. Raises on a
+        campaign that is not a draft (409), one with emails unless
+        ``replace=True`` (409), or no AI credits left (403)."""
+        result = self._http.request(
+            "POST", f"/campaigns/{campaign_id}/sequences/ai-write", json_body=_ai_sequence_body(data),
+        )
+        return _make_ai_sequence_job(_unwrap(result))
 
     def list_variants(self, campaign_id: str, sequence_id: str) -> List[SequenceVariant]:
         """A/B variants of a step, ordered by label."""
@@ -195,6 +227,13 @@ class AsyncSequencesResource:
     async def delete(self, campaign_id: str, sequence_id: str) -> None:
         await self._http.request("DELETE", f"/campaigns/{campaign_id}/sequences/{sequence_id}")
 
+    async def write_with_ai(self, campaign_id: str, data: Optional[AiSequenceRequest] = None) -> AiSequenceJob:
+        """Async twin of ``SequencesResource.write_with_ai``."""
+        result = await self._http.request(
+            "POST", f"/campaigns/{campaign_id}/sequences/ai-write", json_body=_ai_sequence_body(data),
+        )
+        return _make_ai_sequence_job(_unwrap(result))
+
     async def list_variants(self, campaign_id: str, sequence_id: str) -> List[SequenceVariant]:
         """A/B variants of a step, ordered by label."""
         result = await self._http.request("GET", f"/campaigns/{campaign_id}/sequences/{sequence_id}/variants")
@@ -243,6 +282,7 @@ class CampaignsResource:
         status: Optional[str] = None,
         lead_email: Optional[str] = None,
         tag_id: Optional[str] = None,
+        search: Optional[str] = None,
     ) -> PaginatedResponse[Campaign]:
         params: Dict[str, Any] = {
             "page": page,
@@ -250,6 +290,7 @@ class CampaignsResource:
             "status": status,
             "leadEmail": lead_email,
             "tagId": tag_id,
+            "search": search,
         }
         return _fetch_page(self._http, "/campaigns", params, _make_campaign)
 
@@ -303,6 +344,7 @@ class CampaignsResource:
 
     def get_approval(self, campaign_id: str) -> Dict[str, Any]:
         """The campaign's copy approval state: required, status, up_to_date,
+        copy_hash (fingerprint of the copy as it is now, for decide_approval),
         decided_by, decided_at and note. Requires read scope."""
         result = self._http.request("GET", f"/campaigns/{campaign_id}/approval")
         return _unwrap(result)
@@ -313,12 +355,19 @@ class CampaignsResource:
         result = self._http.request("POST", f"/campaigns/{campaign_id}/approval/request")
         return _unwrap(result)
 
-    def decide_approval(self, campaign_id: str, decision: str, note: Optional[str] = None) -> Dict[str, Any]:
+    def decide_approval(
+        self, campaign_id: str, decision: str, note: Optional[str] = None, copy_hash: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Record "approved" or "changes_requested" (a note is required for
-        changes_requested). Requires write scope."""
+        changes_requested). Pass ``copy_hash`` (the ``copy_hash`` from
+        get_approval for the copy you reviewed) to approve only that version:
+        the API answers 409 ``copy_changed`` if the copy was edited since.
+        Without it the copy as it is now is approved. Requires write scope."""
         body: Dict[str, Any] = {"decision": decision}
         if note is not None:
             body["note"] = note
+        if copy_hash is not None:
+            body["copyHash"] = copy_hash
         result = self._http.request("POST", f"/campaigns/{campaign_id}/approval", json_body=body)
         return _unwrap(result)
 
@@ -518,6 +567,7 @@ class AsyncCampaignsResource:
         status: Optional[str] = None,
         lead_email: Optional[str] = None,
         tag_id: Optional[str] = None,
+        search: Optional[str] = None,
     ) -> AsyncPaginatedResponse[Campaign]:
         params: Dict[str, Any] = {
             "page": page,
@@ -525,6 +575,7 @@ class AsyncCampaignsResource:
             "status": status,
             "leadEmail": lead_email,
             "tagId": tag_id,
+            "search": search,
         }
         return await _async_fetch_page(self._http, "/campaigns", params, _make_campaign)
 
@@ -578,6 +629,7 @@ class AsyncCampaignsResource:
 
     async def get_approval(self, campaign_id: str) -> Dict[str, Any]:
         """The campaign's copy approval state: required, status, up_to_date,
+        copy_hash (fingerprint of the copy as it is now, for decide_approval),
         decided_by, decided_at and note. Requires read scope."""
         result = await self._http.request("GET", f"/campaigns/{campaign_id}/approval")
         return _unwrap(result)
@@ -588,12 +640,19 @@ class AsyncCampaignsResource:
         result = await self._http.request("POST", f"/campaigns/{campaign_id}/approval/request")
         return _unwrap(result)
 
-    async def decide_approval(self, campaign_id: str, decision: str, note: Optional[str] = None) -> Dict[str, Any]:
+    async def decide_approval(
+        self, campaign_id: str, decision: str, note: Optional[str] = None, copy_hash: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Record "approved" or "changes_requested" (a note is required for
-        changes_requested). Requires write scope."""
+        changes_requested). Pass ``copy_hash`` (the ``copy_hash`` from
+        get_approval for the copy you reviewed) to approve only that version:
+        the API answers 409 ``copy_changed`` if the copy was edited since.
+        Without it the copy as it is now is approved. Requires write scope."""
         body: Dict[str, Any] = {"decision": decision}
         if note is not None:
             body["note"] = note
+        if copy_hash is not None:
+            body["copyHash"] = copy_hash
         result = await self._http.request("POST", f"/campaigns/{campaign_id}/approval", json_body=body)
         return _unwrap(result)
 

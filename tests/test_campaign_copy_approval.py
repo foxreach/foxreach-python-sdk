@@ -40,6 +40,13 @@ def test_decide_approval_sends_decision_and_note_only_when_given():
     assert http.request.call_args.args == ("POST", "/campaigns/c1/approval")
 
 
+def test_decide_approval_sends_copy_hash_when_given():
+    http = MagicMock()
+    http.request.return_value = STATE
+    CampaignsResource(http).decide_approval("c1", "approved", copy_hash="abc")
+    assert http.request.call_args.kwargs["json_body"] == {"decision": "approved", "copyHash": "abc"}
+
+
 def test_async_decide_approval():
     http = MagicMock()
     http.request = AsyncMock(return_value=STATE)

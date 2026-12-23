@@ -51,9 +51,9 @@ def _make_bulk_import_result(data: dict) -> BulkImportResult:
         blocked_emails=data.get("blocked_emails") or data.get("blockedEmails", []),
         duplicate_emails=data.get("duplicate_emails") or data.get("duplicateEmails", []),
         error_details=data.get("error_details") or data.get("errorDetails", []),
-        tagged_existing=data.get("taggedExisting", 0),
-        filled_existing=data.get("filledExisting", 0),
-        left_existing=data.get("leftExisting", 0),
+        tagged_existing=data.get("tagged_existing") or data.get("taggedExisting", 0),
+        filled_existing=data.get("filled_existing") or data.get("filledExisting", 0),
+        left_existing=data.get("left_existing") or data.get("leftExisting", 0),
     )
 
 
@@ -61,6 +61,12 @@ def _selection(lead_ids: Optional[List[str]], filter: Optional[Dict[str, Any]]) 
     """Body for the bulk lead routes: exactly one of lead_ids or filter."""
     if (lead_ids is None) == (filter is None):
         raise ValueError("Pass exactly one of lead_ids or filter")
+    if filter is not None and not any(
+        isinstance(v, str) and v.strip() for k, v in filter.items() if k not in ("tagMatch", "labelMatch")
+    ):
+        raise ValueError(
+            "filter must set at least one of search, status, tags, provider, interestStatus, labelId or ownerUserId"
+        )
     body: Dict[str, Any] = {}
     if lead_ids is not None:
         body["leadIds"] = lead_ids
@@ -106,6 +112,12 @@ def _make_lead(data: dict) -> Lead:
         interest_status=data.get("interest_status"),
         interest_status_source=data.get("interest_status_source"),
         interest_status_updated_at=data.get("interest_status_updated_at"),
+        pipeline_stage_id=data.get("pipeline_stage_id"),
+        pipeline_stage=data.get("pipeline_stage"),
+        deal_value=data.get("deal_value"),
+        deal_currency=data.get("deal_currency"),
+        stage_updated_at=data.get("stage_updated_at"),
+        next_follow_up_at=data.get("next_follow_up_at"),
         labels=[_make_label(l) for l in data.get("labels") or []],
         created_at=data.get("created_at"),
         updated_at=data.get("updated_at"),
@@ -131,15 +143,18 @@ class LeadsResource:
         label_id: Optional[str] = None,
         label_match: Optional[str] = None,
         owner_user_id: Optional[str] = None,
+        pipeline_stage_id: Optional[str] = None,
         cursor: Optional[str] = None,
     ) -> PaginatedResponse[Lead]:
         """List leads. ``email`` is an exact, case-insensitive match (``%`` and
         ``_`` are literal), unlike ``search`` which matches substrings.
         ``provider`` filters by the recipient's mail provider: google, microsoft,
         zoho, yahoo, godaddy, other, gateway or unresolved. ``tags`` is comma
-        separated; ``tag_match`` is ``any`` (default, at least one tag) or
+        separated, a name that has a comma in double quotes; ``tag_match`` is ``any`` (default, at least one tag) or
         ``all`` (every tag). ``owner_user_id`` keeps only leads assigned to that
-        workspace member (the owner, not the creator)."""
+        workspace member (the owner, not the creator), or ``unassigned``.
+        ``pipeline_stage_id`` keeps only leads in that CRM stage, or ``none``
+        for leads in no stage."""
         params: Dict[str, Any] = {
             "page": page,
             "pageSize": page_size,
@@ -153,6 +168,7 @@ class LeadsResource:
             "labelId": label_id,
             "labelMatch": label_match,
             "ownerUserId": owner_user_id,
+            "pipelineStageId": pipeline_stage_id,
             "cursor": cursor,
         }
         return _fetch_page(self._http, "/leads", params, _make_lead)
@@ -188,6 +204,10 @@ class LeadsResource:
         has stay); ``fill_blank_fields=True`` fills its empty fields from the
         item, never overwriting a value. The result counts ``tagged_existing``,
         ``filled_existing`` and ``left_existing``.
+
+        ``status="unsubscribed"`` is an opt-out for new and existing leads
+        alike: campaigns stop and the address goes on the block list. No
+        other status reaches a lead that already exists.
 
         Limit: 1000 leads per request.
         """
@@ -234,7 +254,7 @@ class LeadsResource:
             entries = []
         return [
             LeadTag(name=t.get("name", "") if isinstance(t, dict) else str(t),
-                    count=t.get("count", 0) if isinstance(t, dict) else 0)
+                    count=t.get("lead_count", t.get("leadCount", 0)) if isinstance(t, dict) else 0)
             for t in entries
         ]
 
@@ -247,7 +267,9 @@ class LeadsResource:
     ) -> Dict[str, Any]:
         """Which running campaigns would lose leads if these leads were deleted.
         Read only. Select with ``lead_ids`` or ``filter`` (keys: search, status,
-        tags, tagMatch, provider, interestStatus, labelId), not both."""
+        tags, tagMatch, provider, interestStatus, labelId), not both.
+        ``capped`` is True when the filter matched more than 50,000 leads and
+        only the newest 50,000 are counted."""
         result = self._http.request("POST", "/leads/bulk/delete/impact", json_body=_selection(lead_ids, filter))
         data = _unwrap(result) if isinstance(result, dict) else {}
         return data if isinstance(data, dict) else {}
@@ -288,7 +310,8 @@ class LeadsResource:
     def merge(self, primary_lead_id: str, secondary_lead_id: str) -> Dict[str, Any]:
         """Merge ``secondary_lead_id`` into ``primary_lead_id`` and delete the secondary. Campaign
         memberships (the further progressed row wins in a shared campaign), email history, replies,
-        tags and labels move to the primary; blank fields are filled from the secondary. 409 while a
+        CRM tasks, tags and labels move to the primary; blank fields and a missing stage, deal or
+        follow-up are filled from the secondary. 409 while a
         send to either lead is in progress. Returns the moved and dropped counts."""
         body = {"primaryLeadId": primary_lead_id, "secondaryLeadId": secondary_lead_id}
         result = self._http.request("POST", "/leads/merge", json_body=body)
@@ -305,13 +328,18 @@ class LeadsResource:
     def export(
         self, *, search: Optional[str] = None, tags: Optional[str] = None, tag_match: Optional[str] = None,
         status: Optional[str] = None, provider: Optional[str] = None, interest_status: Optional[str] = None,
-        label_id: Optional[str] = None, label_match: Optional[str] = None,
+        label_id: Optional[str] = None, label_match: Optional[str] = None, owner_user_id: Optional[str] = None,
+        pipeline_stage_id: Optional[str] = None,
     ) -> Job:
         """Start a CSV export (up to 100,000 leads). When the job completes, read
-        the file with ``download_export(job.id)`` within one hour."""
+        the file with ``download_export(job.id)`` within one hour.
+        ``owner_user_id`` keeps only leads assigned to that workspace member;
+        ``unassigned`` keeps leads with no owner. ``pipeline_stage_id`` keeps only
+        leads in that CRM stage; ``none`` keeps leads in no stage."""
         body = {k: v for k, v in {
             "search": search, "tags": tags, "tagMatch": tag_match, "status": status, "provider": provider,
             "interestStatus": interest_status, "labelId": label_id, "labelMatch": label_match,
+            "ownerUserId": owner_user_id, "pipelineStageId": pipeline_stage_id,
         }.items() if v is not None}
         return _job(self._http.request("POST", "/leads/export", json_body=body))
 
@@ -345,6 +373,7 @@ class AsyncLeadsResource:
         label_id: Optional[str] = None,
         label_match: Optional[str] = None,
         owner_user_id: Optional[str] = None,
+        pipeline_stage_id: Optional[str] = None,
         cursor: Optional[str] = None,
     ) -> AsyncPaginatedResponse[Lead]:
         """Async variant of `LeadsResource.list`. ``email`` is an exact,
@@ -362,6 +391,7 @@ class AsyncLeadsResource:
             "labelId": label_id,
             "labelMatch": label_match,
             "ownerUserId": owner_user_id,
+            "pipelineStageId": pipeline_stage_id,
             "cursor": cursor,
         }
         return await _async_fetch_page(self._http, "/leads", params, _make_lead)
@@ -428,7 +458,7 @@ class AsyncLeadsResource:
             entries = []
         return [
             LeadTag(name=t.get("name", "") if isinstance(t, dict) else str(t),
-                    count=t.get("count", 0) if isinstance(t, dict) else 0)
+                    count=t.get("lead_count", t.get("leadCount", 0)) if isinstance(t, dict) else 0)
             for t in entries
         ]
 
@@ -441,7 +471,9 @@ class AsyncLeadsResource:
     ) -> Dict[str, Any]:
         """Async variant of ``LeadsResource.bulk_delete_impact``. Which running campaigns would lose leads if these leads were deleted.
         Read only. Select with ``lead_ids`` or ``filter`` (keys: search, status,
-        tags, tagMatch, provider, interestStatus, labelId), not both."""
+        tags, tagMatch, provider, interestStatus, labelId), not both.
+        ``capped`` is True when the filter matched more than 50,000 leads and
+        only the newest 50,000 are counted."""
         result = await self._http.request("POST", "/leads/bulk/delete/impact", json_body=_selection(lead_ids, filter))
         data = _unwrap(result) if isinstance(result, dict) else {}
         return data if isinstance(data, dict) else {}
@@ -482,7 +514,8 @@ class AsyncLeadsResource:
     async def merge(self, primary_lead_id: str, secondary_lead_id: str) -> Dict[str, Any]:
         """Merge ``secondary_lead_id`` into ``primary_lead_id`` and delete the secondary. Campaign
         memberships (the further progressed row wins in a shared campaign), email history, replies,
-        tags and labels move to the primary; blank fields are filled from the secondary. 409 while a
+        CRM tasks, tags and labels move to the primary; blank fields and a missing stage, deal or
+        follow-up are filled from the secondary. 409 while a
         send to either lead is in progress. Returns the moved and dropped counts."""
         body = {"primaryLeadId": primary_lead_id, "secondaryLeadId": secondary_lead_id}
         result = await self._http.request("POST", "/leads/merge", json_body=body)
@@ -499,13 +532,18 @@ class AsyncLeadsResource:
     async def export(
         self, *, search: Optional[str] = None, tags: Optional[str] = None, tag_match: Optional[str] = None,
         status: Optional[str] = None, provider: Optional[str] = None, interest_status: Optional[str] = None,
-        label_id: Optional[str] = None, label_match: Optional[str] = None,
+        label_id: Optional[str] = None, label_match: Optional[str] = None, owner_user_id: Optional[str] = None,
+        pipeline_stage_id: Optional[str] = None,
     ) -> Job:
         """Start a CSV export (up to 100,000 leads). When the job completes, read
-        the file with ``download_export(job.id)`` within one hour."""
+        the file with ``download_export(job.id)`` within one hour.
+        ``owner_user_id`` keeps only leads assigned to that workspace member;
+        ``unassigned`` keeps leads with no owner. ``pipeline_stage_id`` keeps only
+        leads in that CRM stage; ``none`` keeps leads in no stage."""
         body = {k: v for k, v in {
             "search": search, "tags": tags, "tagMatch": tag_match, "status": status, "provider": provider,
             "interestStatus": interest_status, "labelId": label_id, "labelMatch": label_match,
+            "ownerUserId": owner_user_id, "pipelineStageId": pipeline_stage_id,
         }.items() if v is not None}
         return _job(await self._http.request("POST", "/leads/export", json_body=body))
 

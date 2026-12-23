@@ -37,7 +37,7 @@ def _make_email_account(data: dict) -> EmailAccount:
         email=data.get("email", ""),
         display_name=data.get("display_name"),
         provider=data.get("provider"),
-        daily_limit=data.get("daily_limit", 50),
+        daily_limit=data.get("daily_limit", 15),
         sent_today=data.get("sent_today", 0),
         is_active=data.get("is_active", True),
         warmup_enabled=data.get("warmup_enabled", False),
@@ -49,6 +49,7 @@ def _make_email_account(data: dict) -> EmailAccount:
         updated_at=data.get("updated_at"),
         sending_paused_at=data.get("sending_paused_at"),
         sending_paused_reason=data.get("sending_paused_reason"),
+        needs_reconnect=bool(data.get("needs_reconnect", False)),
         warmup_start=data.get("warmup_start"),
         last_error=data.get("last_error"),
         issue=data.get("issue"),
@@ -105,17 +106,25 @@ class EmailAccountsResource:
         return _make_email_account(_unwrap(result))
 
     def reconnect(self, account_id: str, data: ReconnectRequest) -> EmailAccount:
-        """Reconnect an account with a new app password. Requires write scope."""
-        body = asdict(data)
+        """Reconnect an account with a new app password, and new mail servers when
+        they changed too. Requires write scope."""
+        body = {k: v for k, v in asdict(data).items() if v is not None}
         result = self._http.request("POST", f"/email-accounts/{account_id}/reconnect", json_body=body)
         return _make_email_account(_unwrap(result))
 
-    def enable_warmup(self, account_id: str, *, restart: bool = False) -> EmailAccount:
+    def enable_warmup(
+        self, account_id: str, *, restart: bool = False, current_per_day: Optional[int] = None,
+    ) -> EmailAccount:
         """Enable warmup for an account. An account that warmed before resumes its
         ramp where it stopped (at half after more than 30 days without warmup
         sends); an account that is already warming is left as it is.
-        ``restart=True`` starts the ramp over at day 0. Requires write scope."""
-        body = {"restart": True} if restart else {}
+        ``restart=True`` starts the ramp over at day 0. ``current_per_day`` (already
+        warmed up) starts the ramp on the day that matches that many warmup emails a
+        day, 1 up to the account's warmup daily limit; also on an account that is
+        already warming. Requires write scope."""
+        body: Dict[str, Any] = {"restart": True} if restart else {}
+        if current_per_day is not None:
+            body["warmupCurrentPerDay"] = current_per_day
         result = self._http.request("POST", f"/email-accounts/{account_id}/warmup/enable", json_body=body)
         return _make_email_account(_unwrap(result))
 
@@ -137,13 +146,17 @@ class EmailAccountsResource:
         result = self._http.request("POST", f"/email-accounts/{account_id}/resume", json_body={})
         return _make_email_account(_unwrap(result))
 
-    def bulk_enable_warmup(self, account_ids: List[str], *, restart: bool = False) -> BulkAccountsResult:
+    def bulk_enable_warmup(
+        self, account_ids: List[str], *, restart: bool = False, current_per_day: Optional[int] = None,
+    ) -> BulkAccountsResult:
         """Enable warmup on up to 100 accounts, one at a time, with the single-account rules
         (plan cap, resume or restart). Some ids can fail while others change: read ``results``.
         Requires write scope."""
         body: Dict[str, Any] = {"accountIds": account_ids}
         if restart:
             body["restart"] = True
+        if current_per_day is not None:
+            body["warmupCurrentPerDay"] = current_per_day
         return _make_bulk_result(self._http.request("POST", "/email-accounts/warmup/enable", json_body=body))
 
     def bulk_disable_warmup(self, account_ids: List[str]) -> BulkAccountsResult:
@@ -201,9 +214,10 @@ class EmailAccountsResource:
 
     def warmup_detail(self, account_id: str) -> dict:
         """Warmup progress, pool stats, the account's last 20 warmup logs,
-        ``last7_days`` (per-day sent, spam, received and rescued counts) and
-        ``warmupResume`` (``day``, ``totalDays``, ``stepBack`` for a stopped
-        account that warmed before, else None)."""
+        ``last7_days`` (per-day sent, spam, received and rescued counts),
+        ``warmup_resume`` (``day``, ``total_days``, ``step_back`` for a stopped
+        account that warmed before, else None) and ``warmup_paused`` (warmup is
+        on but paused for now; it restarts by itself)."""
         result = self._http.request("GET", f"/email-accounts/{account_id}/warmup")
         return _unwrap(result) if isinstance(result, dict) else {}
 
@@ -282,17 +296,25 @@ class AsyncEmailAccountsResource:
         return _make_email_account(_unwrap(result))
 
     async def reconnect(self, account_id: str, data: ReconnectRequest) -> EmailAccount:
-        """Reconnect an account with a new app password. Requires write scope."""
-        body = asdict(data)
+        """Reconnect an account with a new app password, and new mail servers when
+        they changed too. Requires write scope."""
+        body = {k: v for k, v in asdict(data).items() if v is not None}
         result = await self._http.request("POST", f"/email-accounts/{account_id}/reconnect", json_body=body)
         return _make_email_account(_unwrap(result))
 
-    async def enable_warmup(self, account_id: str, *, restart: bool = False) -> EmailAccount:
+    async def enable_warmup(
+        self, account_id: str, *, restart: bool = False, current_per_day: Optional[int] = None,
+    ) -> EmailAccount:
         """Enable warmup for an account. An account that warmed before resumes its
         ramp where it stopped (at half after more than 30 days without warmup
         sends); an account that is already warming is left as it is.
-        ``restart=True`` starts the ramp over at day 0. Requires write scope."""
-        body = {"restart": True} if restart else {}
+        ``restart=True`` starts the ramp over at day 0. ``current_per_day`` (already
+        warmed up) starts the ramp on the day that matches that many warmup emails a
+        day, 1 up to the account's warmup daily limit; also on an account that is
+        already warming. Requires write scope."""
+        body: Dict[str, Any] = {"restart": True} if restart else {}
+        if current_per_day is not None:
+            body["warmupCurrentPerDay"] = current_per_day
         result = await self._http.request("POST", f"/email-accounts/{account_id}/warmup/enable", json_body=body)
         return _make_email_account(_unwrap(result))
 
@@ -314,11 +336,15 @@ class AsyncEmailAccountsResource:
         result = await self._http.request("POST", f"/email-accounts/{account_id}/resume", json_body={})
         return _make_email_account(_unwrap(result))
 
-    async def bulk_enable_warmup(self, account_ids: List[str], *, restart: bool = False) -> BulkAccountsResult:
+    async def bulk_enable_warmup(
+        self, account_ids: List[str], *, restart: bool = False, current_per_day: Optional[int] = None,
+    ) -> BulkAccountsResult:
         """Async variant of ``EmailAccountsResource.bulk_enable_warmup``."""
         body: Dict[str, Any] = {"accountIds": account_ids}
         if restart:
             body["restart"] = True
+        if current_per_day is not None:
+            body["warmupCurrentPerDay"] = current_per_day
         return _make_bulk_result(await self._http.request("POST", "/email-accounts/warmup/enable", json_body=body))
 
     async def bulk_disable_warmup(self, account_ids: List[str]) -> BulkAccountsResult:
@@ -375,9 +401,10 @@ class AsyncEmailAccountsResource:
 
     async def warmup_detail(self, account_id: str) -> dict:
         """Warmup progress, pool stats, the account's last 20 warmup logs,
-        ``last7_days`` (per-day sent, spam, received and rescued counts) and
-        ``warmupResume`` (``day``, ``totalDays``, ``stepBack`` for a stopped
-        account that warmed before, else None)."""
+        ``last7_days`` (per-day sent, spam, received and rescued counts),
+        ``warmup_resume`` (``day``, ``total_days``, ``step_back`` for a stopped
+        account that warmed before, else None) and ``warmup_paused`` (warmup is
+        on but paused for now; it restarts by itself)."""
         result = await self._http.request("GET", f"/email-accounts/{account_id}/warmup")
         return _unwrap(result) if isinstance(result, dict) else {}
 

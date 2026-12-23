@@ -21,6 +21,7 @@ def _make_subscription(result: Any) -> Subscription:
         pending_plan_effective_at=data.get("pending_plan_effective_at"),
         grace_ends_at=data.get("grace_ends_at"),
         lifetime_grant=bool(data.get("lifetime_grant", False)),
+        lifetime_source=data.get("lifetime_source"),
         has_billing_account=bool(data.get("has_billing_account", False)),
         trial=data.get("trial"),
         usage=data.get("usage") or {},

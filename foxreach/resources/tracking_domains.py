@@ -20,11 +20,11 @@ def _make_domain(data: dict) -> TrackingDomain:
         domain=data.get("domain", ""),
         status=data.get("status", "pending"),
         cname_target=data.get("cnameTarget", data.get("cname_target")),
-        cf_hostname_id=data.get("cfHostnameId", data.get("cf_hostname_id")),
         failure_reason=data.get("failureReason", data.get("failure_reason")),
-        created_by=data.get("createdBy", data.get("created_by")),
         created_at=data.get("createdAt", data.get("created_at")),
-        updated_at=data.get("updatedAt", data.get("updated_at")),
+        ssl_status=data.get("sslStatus", data.get("ssl_status")),
+        verified_at=data.get("verifiedAt", data.get("verified_at")),
+        last_checked_at=data.get("lastCheckedAt", data.get("last_checked_at")),
         is_default=bool(data.get("isDefault", data.get("is_default", False))),
     )
 

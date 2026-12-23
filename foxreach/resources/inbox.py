@@ -30,6 +30,8 @@ def _make_thread(data: dict) -> Thread:
         lead_id=data.get("lead_id"),
         account_id=data.get("account_id"),
         received_at=data.get("received_at"),
+        attachments=data.get("attachments"),
+        body_preview=data.get("body_preview"),
     )
 
 

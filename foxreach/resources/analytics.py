@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, TYPE_CHECKING
 
-from ..types import CampaignAnalytics, DailyStat, OverviewStats
+from ..types import CampaignAnalytics, OverviewStats
 
 if TYPE_CHECKING:
     from .._http import AsyncHttpClient, HttpClient
@@ -31,17 +31,6 @@ def _make_overview(data: dict) -> OverviewStats:
 
 
 def _make_campaign_analytics(data: dict) -> CampaignAnalytics:
-    daily = [
-        DailyStat(
-            date=d.get("date", ""),
-            sent=d.get("sent", 0),
-            delivered=d.get("delivered", 0),
-            bounced=d.get("bounced", 0),
-            replied=d.get("replied", 0),
-            opened=d.get("opened", 0),
-        )
-        for d in data.get("daily_stats", [])
-    ]
     return CampaignAnalytics(
         sent=data.get("sent", 0),
         delivered=data.get("delivered", 0),
@@ -52,7 +41,10 @@ def _make_campaign_analytics(data: dict) -> CampaignAnalytics:
         open_rate=data.get("open_rate"),
         reply_rate=data.get("reply_rate", 0.0),
         bounce_rate=data.get("bounce_rate", 0.0),
-        daily_stats=daily,
+        id=data.get("id", ""),
+        name=data.get("name", ""),
+        status=data.get("status", ""),
+        total_leads=data.get("total_leads", 0),
     )
 
 

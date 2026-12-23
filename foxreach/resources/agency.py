@@ -32,12 +32,12 @@ class AgencyResource:
         self._http = http
 
     def overview(self) -> Any:
-        """Totals across every client workspace. Requires read scope on an Agency key."""
+        """Totals across the client workspaces the key can read. Requires read scope on an Agency key."""
         result = self._http.request("GET", "/agency/overview")
         return _pa3_data(result)
 
     def list_clients(self) -> Any:
-        """List the agency owner's workspaces with health and usage. Requires read scope."""
+        """List the client workspaces the key can read, with health and usage. Requires read scope."""
         result = self._http.request("GET", "/agency/clients")
         return _pa3_data(result)
 
@@ -49,7 +49,7 @@ class AgencyResource:
         category: Optional[str] = None,
         unread: Optional[bool] = None,
     ) -> PaginatedResponse[dict]:
-        """Replies across every client workspace, newest first. Read only: nothing is marked read.
+        """Replies across the client workspaces the key can read, newest first. Read only: nothing is marked read.
         category is interested, not_interested, out_of_office, bounce, unsubscribe or uncategorized.
         Requires read scope on an Agency key."""
         params = _inbox_params(page, page_size, workspace_id, category, unread)
@@ -80,12 +80,13 @@ class AgencyResource:
         return _pa3_data(result)
 
     def delete_client(self, client_id: Any) -> Any:
-        """Permanently delete a client workspace and its data. Irreversible."""
+        """Permanently delete a client workspace and its data. Irreversible.
+        Refused with 409 while the client has a live paid subscription."""
         result = self._http.request("DELETE", f"/agency/clients/{client_id}")
         return _pa3_data(result)
 
     def get_branding(self) -> Any:
-        """Read the branding shown inside the agency's workspaces. Requires read scope."""
+        """Read the branding shown inside the agency's workspaces. Needs a key with the read scope created by the agency owner."""
         result = self._http.request("GET", "/agency/branding")
         return _pa3_data(result)
 
@@ -96,12 +97,12 @@ class AgencyResource:
         return _pa3_data(result)
 
     def list_team(self) -> Any:
-        """List the agency team with the client workspaces each person can open. Requires read scope."""
+        """List the agency team with the client workspaces each person can open. Needs a key with the read scope created by the agency owner."""
         result = self._http.request("GET", "/agency/team")
         return _pa3_data(result)
 
     def list_team_invites(self) -> Any:
-        """Invites sent to people with no FoxReach account, not accepted yet. Requires read scope."""
+        """Invites sent to people with no FoxReach account, not accepted yet. Needs a key with the read scope created by the agency owner."""
         result = self._http.request("GET", "/agency/team/invites")
         return _pa3_data(result)
 
@@ -134,12 +135,12 @@ class AsyncAgencyResource:
         self._http = http
 
     async def overview(self) -> Any:
-        """Totals across every client workspace. Requires read scope on an Agency key."""
+        """Totals across the client workspaces the key can read. Requires read scope on an Agency key."""
         result = await self._http.request("GET", "/agency/overview")
         return _pa3_data(result)
 
     async def list_clients(self) -> Any:
-        """List the agency owner's workspaces with health and usage. Requires read scope."""
+        """List the client workspaces the key can read, with health and usage. Requires read scope."""
         result = await self._http.request("GET", "/agency/clients")
         return _pa3_data(result)
 
@@ -151,7 +152,7 @@ class AsyncAgencyResource:
         category: Optional[str] = None,
         unread: Optional[bool] = None,
     ) -> AsyncPaginatedResponse[dict]:
-        """Replies across every client workspace, newest first. Read only: nothing is marked read.
+        """Replies across the client workspaces the key can read, newest first. Read only: nothing is marked read.
         category is interested, not_interested, out_of_office, bounce, unsubscribe or uncategorized.
         Requires read scope on an Agency key."""
         params = _inbox_params(page, page_size, workspace_id, category, unread)
@@ -182,12 +183,13 @@ class AsyncAgencyResource:
         return _pa3_data(result)
 
     async def delete_client(self, client_id: Any) -> Any:
-        """Permanently delete a client workspace and its data. Irreversible."""
+        """Permanently delete a client workspace and its data. Irreversible.
+        Refused with 409 while the client has a live paid subscription."""
         result = await self._http.request("DELETE", f"/agency/clients/{client_id}")
         return _pa3_data(result)
 
     async def get_branding(self) -> Any:
-        """Read the branding shown inside the agency's workspaces. Requires read scope."""
+        """Read the branding shown inside the agency's workspaces. Needs a key with the read scope created by the agency owner."""
         result = await self._http.request("GET", "/agency/branding")
         return _pa3_data(result)
 
@@ -198,12 +200,12 @@ class AsyncAgencyResource:
         return _pa3_data(result)
 
     async def list_team(self) -> Any:
-        """List the agency team with the client workspaces each person can open. Requires read scope."""
+        """List the agency team with the client workspaces each person can open. Needs a key with the read scope created by the agency owner."""
         result = await self._http.request("GET", "/agency/team")
         return _pa3_data(result)
 
     async def list_team_invites(self) -> Any:
-        """Invites sent to people with no FoxReach account, not accepted yet. Requires read scope."""
+        """Invites sent to people with no FoxReach account, not accepted yet. Needs a key with the read scope created by the agency owner."""
         result = await self._http.request("GET", "/agency/team/invites")
         return _pa3_data(result)
 

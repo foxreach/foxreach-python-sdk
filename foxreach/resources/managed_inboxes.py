@@ -26,14 +26,19 @@ def _make_config(data: dict) -> ManagedInboxConfig:
 
 
 def _make_order(data: dict) -> ManagedOrder:
+    # The API has the platform and the mailboxes on each domain of the order.
+    domains = data.get("domains") or []
+    platforms = sorted({d["platform"] for d in domains if d.get("platform")})
     return ManagedOrder(
         id=data.get("id", ""),
         status=data.get("status", ""),
-        platform=data.get("platform"),
-        total_cents=data.get("totalCents", data.get("total_cents", 0)),
-        domains=data.get("domains", []),
-        mailboxes=data.get("mailboxes", []),
+        platform=", ".join(platforms) or None,
+        total_cents=(data.get("one_time_cents", data.get("oneTimeCents")) or 0)
+        + (data.get("monthly_cents", data.get("monthlyCents")) or 0),
+        domains=domains,
+        mailboxes=[m for d in domains for m in d.get("mailboxes") or []],
         created_at=data.get("createdAt", data.get("created_at")),
+        under_review=bool(data.get("under_review", data.get("underReview"))),
     )
 
 
@@ -41,7 +46,7 @@ def _make_mailbox(data: dict) -> ManagedMailbox:
     return ManagedMailbox(
         id=data.get("id", ""),
         email=data.get("email", ""),
-        domain=data.get("domain"),
+        domain=data.get("domain_name", data.get("domainName")),
         platform=data.get("platform"),
         order_id=data.get("orderId", data.get("order_id")),
         status=data.get("status"),
@@ -87,7 +92,10 @@ class ManagedInboxesResource:
         return _unwrap(result) if isinstance(result, dict) else {}
 
     def quote_order(self, data: dict) -> dict:
-        """Get a price quote for an order. Informational only, never charges money."""
+        """Get a price quote for an order. Informational only, never charges money.
+
+        ``due_today_cents`` is what the first payment takes: ``one_time_cents`` (the
+        domains) plus the first month of mailboxes. ``monthly_cents`` follows."""
         result = self._http.request("POST", "/managed-inboxes/orders/quote", json_body=data)
         return _unwrap(result) if isinstance(result, dict) else {}
 

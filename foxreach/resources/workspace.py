@@ -54,7 +54,7 @@ class WorkspaceResource:
         )) or {}
 
     def remove_member(self, member_id: str) -> dict:
-        """Removes the member and revokes the API keys they created in this workspace."""
+        """Removes the member, revokes the API keys they created in this workspace and unassigns their leads and open tasks here (`unassigned_leads`, `unassigned_tasks`)."""
         return _unwrap(self._http.request("DELETE", f"/workspace/members/{member_id}")) or {}
 
     def invites(self) -> list:
@@ -66,6 +66,12 @@ class WorkspaceResource:
     def resend_invite(self, invite_id: str) -> dict:
         """Sends the invitation email again with a fresh link."""
         return _unwrap(self._http.request("POST", f"/workspace/invites/{invite_id}/resend")) or {}
+
+    def infra_issues(self) -> List[dict]:
+        """Problems across many inboxes at once (a crowded sending IP, a blocklist listing, a warmup
+        spam-rate jump, a changed sending IP), each with ``title``, ``message``, ``howToFix`` and the
+        ``lists`` it names. Empty while the feature is off. Spamhaus is not checked."""
+        return _unwrap(self._http.request("GET", "/workspace/infra-issues")) or []
 
     def defaults(self) -> dict:
         return _unwrap(self._http.request("GET", "/workspace/defaults")) or {}
@@ -123,7 +129,7 @@ class AsyncWorkspaceResource:
         )) or {}
 
     async def remove_member(self, member_id: str) -> dict:
-        """Removes the member and revokes the API keys they created in this workspace."""
+        """Removes the member, revokes the API keys they created in this workspace and unassigns their leads and open tasks here (`unassigned_leads`, `unassigned_tasks`)."""
         return _unwrap(await self._http.request("DELETE", f"/workspace/members/{member_id}")) or {}
 
     async def invites(self) -> list:
@@ -135,6 +141,10 @@ class AsyncWorkspaceResource:
     async def resend_invite(self, invite_id: str) -> dict:
         """Sends the invitation email again with a fresh link."""
         return _unwrap(await self._http.request("POST", f"/workspace/invites/{invite_id}/resend")) or {}
+
+    async def infra_issues(self) -> List[dict]:
+        """Async form of ``infra_issues()``."""
+        return _unwrap(await self._http.request("GET", "/workspace/infra-issues")) or []
 
     async def defaults(self) -> dict:
         return _unwrap(await self._http.request("GET", "/workspace/defaults")) or {}

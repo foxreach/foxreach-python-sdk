@@ -30,6 +30,7 @@ from .resources.audit_log import AsyncAuditLogResource, AuditLogResource
 from .resources.notifications import AsyncNotificationsResource, NotificationsResource
 from .resources.agency import AsyncAgencyResource, AgencyResource
 from .resources.billing import AsyncBillingResource, BillingResource
+from .resources.crm import AsyncCrmResource, CrmResource
 
 _DEFAULT_BASE_URL = "https://api.foxreach.io/api/v1"
 
@@ -97,6 +98,7 @@ class FoxReach:
         self.notifications = NotificationsResource(self._http)
         self.agency = AgencyResource(self._http)
         self.billing = BillingResource(self._http)
+        self.crm = CrmResource(self._http)
 
     def me(self) -> Me:
         """Describe the calling API key: key, workspace, plan, rate limit and credits."""
@@ -172,6 +174,7 @@ class AsyncFoxReach:
         self.notifications = AsyncNotificationsResource(self._http)
         self.agency = AsyncAgencyResource(self._http)
         self.billing = AsyncBillingResource(self._http)
+        self.crm = AsyncCrmResource(self._http)
 
     async def me(self) -> Me:
         """Describe the calling API key: key, workspace, plan, rate limit and credits."""

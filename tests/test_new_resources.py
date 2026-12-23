@@ -239,13 +239,13 @@ class TestLeadFinderResource:
         assert items[0].item_count == 10
 
     def test_list_saved_searches_calls_correct_path(self):
-        http = _http({"data": {"savedSearches": [{"id": "ss_1", "name": "Devs", "lastCount": 200}]}})
+        http = _http({"data": {"savedSearches": [{"id": "ss_1", "name": "Devs", "lastTotal": 200}]}})
         r = LeadFinderResource(http)
         items = r.list_saved_searches()
         http.request.assert_called_once_with("GET", "/lead-finder/saved-searches")
         assert len(items) == 1
         assert items[0].name == "Devs"
-        assert items[0].last_count == 200
+        assert items[0].last_total == items[0].last_count == 200
 
 
 # ---------------------------------------------------------------------------
@@ -313,9 +313,10 @@ class TestManagedInboxesResource:
         assert isinstance(orders, list)
 
     def test_get_order_calls_correct_path(self):
-        http = _http({"data": {"id": "ord_1", "status": "active", "totalCents": 999}})
+        http = _http({"data": {"id": "ord_1", "status": "active", "totalCents": 999, "underReview": True}})
         r = ManagedInboxesResource(http)
         order = r.get_order("ord_1")
+        assert order.under_review is True
         args = http.request.call_args
         assert args[0][1] == "/managed-inboxes/orders/ord_1"
         assert order.id == "ord_1"
@@ -424,7 +425,15 @@ class TestEmailAccountsExtended:
         args = http.request.call_args
         assert args[0][0] == "POST"
         assert args[0][1] == "/email-accounts/acc_1/reconnect"
-        assert args[1]["json_body"]["password"] == "newpass"
+        # Fields left out are not sent: the API keeps the stored mail servers.
+        assert args[1]["json_body"] == {"password": "newpass"}
+
+    def test_reconnect_with_new_mail_servers(self):
+        http = _http({"data": _ACCOUNT_DATA})
+        EmailAccountsResource(http).reconnect(
+            "acc_1", ReconnectRequest(password="p", smtp_host="smtp.new.test", smtp_port=465))
+        body = http.request.call_args[1]["json_body"]
+        assert body == {"password": "p", "smtp_host": "smtp.new.test", "smtp_port": 465}
 
     def test_enable_warmup_calls_correct_path(self):
         http = _http({"data": _ACCOUNT_DATA})
@@ -442,6 +451,16 @@ class TestEmailAccountsExtended:
         args = http.request.call_args
         assert args[0][1] == "/email-accounts/acc_1/warmup/enable"
         assert args[1]["json_body"] == {"restart": True}
+
+    def test_enable_warmup_current_per_day_sends_warmup_current_per_day(self):
+        http = _http({"data": _ACCOUNT_DATA})
+        EmailAccountsResource(http).enable_warmup("acc_1", current_per_day=12)
+        assert http.request.call_args[1]["json_body"] == {"warmupCurrentPerDay": 12}
+
+    def test_bulk_enable_warmup_current_per_day(self):
+        http = _http({"data": {"results": [], "succeeded": 0, "failed": 0}})
+        EmailAccountsResource(http).bulk_enable_warmup(["a"], current_per_day=5)
+        assert http.request.call_args[1]["json_body"] == {"accountIds": ["a"], "warmupCurrentPerDay": 5}
 
     def test_enable_warmup_returns_the_outcome(self):
         outcome = {"action": "resumed", "day": 10, "step_back": False}
@@ -512,7 +531,7 @@ class TestEmailAccountsExtended:
 
 class TestLeadsExtended:
     def test_list_tags_calls_correct_path(self):
-        http = _http({"data": [{"name": "hot", "count": 5}, {"name": "cold", "count": 3}]})
+        http = _http({"data": [{"name": "hot", "leadCount": 5}, {"name": "cold", "count": 3}]})
         r = LeadsResource(http)
         tags = r.list_tags()
         http.request.assert_called_once_with("GET", "/leads/tags")
@@ -684,6 +703,14 @@ class TestLeadsBulk:
             r.bulk_delete()
         with pytest.raises(ValueError):
             r.bulk_delete(lead_ids=["a"], filter={})
+
+    def test_empty_filter_is_refused_before_any_request(self):
+        http = _http(self.JOB)
+        r = LeadsResource(http)
+        for f in ({}, {"tagMatch": "any"}, {"search": "  "}):
+            with pytest.raises(ValueError, match="at least one"):
+                r.bulk_delete(filter=f)
+        http.request.assert_not_called()
 
     def test_impact_export_download_variables(self):
         http = _http({"data": {"campaigns": [], "leadsInCampaigns": 0}})
@@ -883,6 +910,13 @@ class TestWorkspaceTeamAndApiKeys:
         http.request.assert_called_with("PATCH", "/workspace", json_body={"name": "N"})
         r.update_defaults(daily_limit=40, sending_start_hour=8)
         http.request.assert_called_with("PATCH", "/workspace/defaults", json_body={"dailyLimit": 40, "sendingStartHour": 8})
+
+    def test_infra_issues_reads_the_list(self):
+        from foxreach.resources.workspace import WorkspaceResource
+        http = _http({"data": [{"kind": "shared_ip_crowded", "title": "t"}]})
+        out = WorkspaceResource(http).infra_issues()
+        http.request.assert_called_with("GET", "/workspace/infra-issues")
+        assert out == [{"kind": "shared_ip_crowded", "title": "t"}]
 
     def test_members_page_and_api_keys(self):
         from foxreach.resources.api_keys import ApiKeysResource

@@ -49,16 +49,22 @@ def _make_list(data: dict) -> LeadFinderList:
         kind=data.get("kind"),
         item_count=data.get("itemCount", data.get("item_count", 0)),
         created_at=data.get("createdAt", data.get("created_at")),
+        updated_at=data.get("updatedAt", data.get("updated_at")),
     )
 
 
 def _make_saved_search(data: dict) -> LeadFinderSavedSearch:
+    last_total = data.get("lastTotal", data.get("last_total"))
     return LeadFinderSavedSearch(
         id=data.get("id", ""),
         name=data.get("name", ""),
         filters=data.get("filters"),
-        last_count=data.get("lastCount", data.get("last_count")),
+        last_count=last_total,
         created_at=data.get("createdAt", data.get("created_at")),
+        kind=data.get("kind"),
+        last_run_at=data.get("lastRunAt", data.get("last_run_at")),
+        last_total=last_total,
+        alert_enabled=bool(data.get("alertEnabled", data.get("alert_enabled", False))),
     )
 
 
